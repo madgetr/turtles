@@ -754,6 +754,8 @@ function goalFor() {
     const f = free.reduce((b, f) => (dist(f, T) < dist(b, T) ? f : b));
     return { p: f, reach: 12, by: 'mouth', arrive: () => { T.eat = { f, t: 0 }; f.eater = T; } };
   }
+  const crop = !visit && st.hunger < lerp(75, 98, T.traits.appetite) && ripeCrop(T);
+  if (crop) return { p: crop, reach: 14, by: 'mouth', arrive: () => { T.cropEat = { ...crop, t: 0 }; } };
   if (st.thirst < 65) {
     const pond = objOf('pond'), w = nearestWater(T);
     if (w && (bowl.level <= 0.08 || dist(T, w) < dist(T, bowl)) && (!pond || dist(T, w) < dist(T, pond) - POND.rx)) // painted water is closest
@@ -896,6 +898,17 @@ function think(dt) {
   if (T.petT > 0) { // shy: pull head in, then pop out happy
     T.petT -= dt;
     T.headExt = lerp(T.headExt, T.petT > 0.5 ? 0 : 1, dt * 8);
+  } else if (T.cropEat) { // munching a ripe crop: pays its harvest when finished
+    const ce = T.cropEat, f = farm().fields[ce.k];
+    ce.t += dt; T.lookAt = ce; T.headExt = 0.9 + Math.sin(ce.t * 14) * 0.15;
+    if (Math.random() < dt * 3) { emit(ce.x, ce.y, 'crumb', 2); sfx('munch', ce); }
+    if (!f || cropK(f) < 1 || ground[ce.k] !== 'soil') T.cropEat = null;
+    else if (ce.t > lerp(3, 1.5, T.traits.appetite)) {
+      const C = CROPS[f.crop]; delete farm().fields[ce.k]; T.cropEat = null;
+      earn(C.stars, ce.x, ce.y - 30); emit(ce.x, ce.y, 'sparkle', 8); say(`${C.icon} ${T.name} ate the ${C.name.toLowerCase()}!`); buzz(8);
+      st.hunger = clamp(st.hunger + 30, 0, 100); st.happy = clamp(st.happy + 6, 0, 100); grow(GROW_PER_BITE * 3);
+      T.gut.push(rand(15, 28)); job('eat'); save();
+    }
   } else if (T.eat) {
     T.eat.t += dt;
     T.lookAt = T.eat.f;
@@ -1839,16 +1852,28 @@ function drawGarden(o, now) {
   }
 }
 
-// ---------- farm: paint Plowed soil, plant seeds from the shop (turtles leave crops alone), harvest for stars; beehives make honey ----------
+// ---------- farm: paint Plowed soil, plant seeds from the shop; turtles eat ripe crops and each pays its harvest; beehives make honey ----------
 const CROPS = {
-  wheat: { icon: '🌾', name: 'Wheat', h: 2, stars: 8, pack: 4, cost: 6 },
+  corn: { icon: '🌽', name: 'Corn', h: 2, stars: 8, pack: 4, cost: 6 },
   carrot: { icon: '🥕', name: 'Carrots', h: 3, stars: 10, pack: 4, cost: 10 },
   pumpkin: { icon: '🎃', name: 'Pumpkins', h: 4, stars: 15, pack: 3, cost: 14 },
 };
 const HIVE_COST = 60, MAX_HIVES = 3, HONEY_MS = 90 * 60000, HONEY_MAX = 3, HONEY_STARS = 40;
-let seedK = 'wheat';
-const farm = () => { const F = (up.farm = up.farm || {}); F.fields = F.fields || {}; F.hives = F.hives || []; F.seeds = F.seeds || {}; return F; };
+let seedK = 'corn';
+const farm = () => { const F = (up.farm = up.farm || {}); F.fields = F.fields || {}; F.hives = F.hives || []; F.seeds = F.seeds || {};
+  if (F.seeds.wheat) { F.seeds.corn = (F.seeds.corn || 0) + F.seeds.wheat; delete F.seeds.wheat; } // wheat became corn
+  for (const f of Object.values(F.fields)) if (f.crop === 'wheat') f.crop = 'corn';
+  return F; };
 const cropK = f => clamp((Date.now() - f.t0) / (CROPS[f.crop].h * 3600000), 0, 1);
+function ripeCrop(t) { // nearest ripe crop no other turtle is munching
+  let best = null, bd = Infinity;
+  for (const [k, f] of Object.entries(up.farm?.fields || {})) {
+    if (!CROPS[f.crop] || cropK(f) < 1 || ground[k] !== 'soil' || turtles.some(o => o !== t && o.cropEat?.k === k)) continue;
+    const [c, r] = k.split(',').map(Number), p = { k, x: (c + 0.5) * TILE, y: (r + 0.5) * TILE + 6 }, d = dist(p, t);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
 const honeyOf = h => Math.min(HONEY_MAX, Math.floor((Date.now() - h.t0) / HONEY_MS));
 function buySeeds(k) {
   const F = farm(); F.seeds[k] = (F.seeds[k] || 0) + CROPS[k].pack; seedK = k;
@@ -1857,10 +1882,7 @@ function buySeeds(k) {
 function farmTap(p) { // true if the tap was used
   const F = farm(), c = Math.floor(p.x / TILE), r = Math.floor(p.y / TILE), k = `${c},${r}`, f = F.fields[k];
   if (ground[k] !== 'soil') return false;
-  const cx = (c + 0.5) * TILE, cy = (r + 0.5) * TILE;
-  if (f && cropK(f) >= 1) {
-    const C = CROPS[f.crop]; delete F.fields[k]; earn(C.stars, cx, cy - 30); emit(cx, cy, 'sparkle', 8); say(`${C.icon} ${C.name} harvested!`); buzz(12);
-  } else if (f) return false;
+  if (f) return false; // ripe crops are for the turtles to eat
   else {
     const kk = F.seeds[seedK] > 0 ? seedK : Object.keys(CROPS).find(x => F.seeds[x] > 0);
     if (!kk) return false;
@@ -1883,12 +1905,12 @@ function drawCrop(c, x, y, f, time, sv) {
   const stem = (x0, h, col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y); c.quadraticCurveTo(x0, y - h * 0.6, x0 + sway, y - h); c.stroke(); };
   const leaf = (lx, ly, a, l, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(lx + Math.cos(a) * l / 2, ly + Math.sin(a) * l / 2, l / 2, l / 5, a, 0, 7); c.fill(); };
   if (k < 0.12) { leaf(x - 1, y, -2.4, 6, '#7cc45a'); leaf(x + 1, y, -0.7, 6, '#7cc45a'); return; } // sprout
-  if (f.crop === 'wheat') {
-    const h = 6 + k * 26, col = ripe ? '#c99a2e' : k > 0.7 ? '#a7b24a' : '#6fae45';
+  if (f.crop === 'corn') {
+    const h = 6 + k * 26, col = ripe ? '#5f9e3a' : '#6fae45';
     for (const dx of [-7, -2.5, 2.5, 7]) {
       const hh = h * (0.85 + ((dx + 8) * 7 % 5) / 20);
       stem(x + dx, hh, col, 1.8);
-      if (k > 0.45) { c.fillStyle = ripe ? '#f0c64a' : '#b9c66a'; c.beginPath(); c.ellipse(x + dx + sway, y - hh - 4 * k, 2.2 * k + 0.6, 6 * k, 0, 0, 7); c.fill(); }
+      if (k > 0.45) { c.fillStyle = ripe ? '#f5d342' : '#b9d66a'; c.beginPath(); c.ellipse(x + dx + sway, y - hh - 4 * k, 2.2 * k + 0.6, 6 * k, 0, 0, 7); c.fill(); }
     }
   } else if (f.crop === 'carrot') {
     const h = 5 + k * 18;
@@ -1910,7 +1932,7 @@ function drawCrop(c, x, y, f, time, sv) {
   }
 }
 function drawFarm(v, time) {
-  const F = up.farm; if (!F) return;
+  if (!up.farm) return; const F = farm();
   const c = ctx;
   for (const k in F.fields || {}) {
     if (ground[k] !== 'soil') { if (!visit) delete F.fields[k]; continue; } // painted over: the crop is gone
@@ -3850,7 +3872,7 @@ function buildShop() {
     : { icon: AUTO.lamp.icon, name: AUTO.lamp.name, desc: AUTO.lamp.desc, cost: AUTO.lamp.cost, buy: () => startPlacing(newObj('lamp')) });
   rows.push({ icon: '💊', name: 'Vet kit', desc: `Cures sickness instantly, and saves a turtle that's about to die. You have ${up.vet}.`, cost: 40, buy: () => { up.vet++; say('Vet kits are used from a turtle\'s menu (tap its name)', 3000); } });
   rows.push({ sec: '🌱 Farm' });
-  for (const [k, C] of Object.entries(CROPS)) rows.push({ icon: C.icon, name: `${C.name} seeds`, desc: `${C.pack} seeds. Plant on Plowed soil (🖌️ paint brush), ripe in ${C.h}h, ⭐${C.stars} a harvest. Turtles won't eat them.${farm().seeds[k] ? ` You have ${farm().seeds[k]}.` : ''}`, cost: C.cost, buy: () => buySeeds(k) });
+  for (const [k, C] of Object.entries(CROPS)) rows.push({ icon: C.icon, name: `${C.name} seeds`, desc: `${C.pack} seeds. Plant on Plowed soil (🖌️ paint brush), ripe in ${C.h}h, turtles eat ripe ones for ⭐${C.stars}.${farm().seeds[k] ? ` You have ${farm().seeds[k]}.` : ''}`, cost: C.cost, buy: () => buySeeds(k) });
   rows.push(farm().hives.length < MAX_HIVES
     ? { icon: '🐝', name: 'Beehive', desc: `Makes a jar of honey every 90 min (holds ${HONEY_MAX}). Tap it for ⭐${HONEY_STARS} a jar.`, cost: HIVE_COST, buy: () => { farm().hives.push({ x: clamp(cam.x + rand(-80, 80), 40, YW - 40), y: clamp(cam.y + rand(-60, 60), 50, YH - 40), t0: Date.now() }); } }
     : { icon: '🐝', name: 'Beehives', desc: 'A buzzing apiary.', done: 'Maxed' });
