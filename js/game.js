@@ -4402,13 +4402,19 @@ const askDone = yes => { const a = askQ.shift(); askEl.hidden = true; (yes ? a?.
 askEl.querySelector('.yes').onclick = () => askDone(true);
 askEl.querySelector('.no').onclick = () => askDone(false);
 
+// ----- a "no" sticks for a bit: after you turn someone's visit or challenge down, their next ones are declined without asking -----
+const SNUB_MS = 5 * 60e3, snubbed = new Map(), cooled = new Map(); // snubbed: people you said no to; cooled: people who said no to you (id -> until)
+const snub = id => snubbed.set(id, Date.now() + SNUB_MS);
+const snubbing = id => (snubbed.get(id) || 0) > Date.now();
+const coolLeft = id => Math.max(0, (cooled.get(id) || 0) - Date.now());
+
 // ----- hosting: friends looking at your yard -----
 const AUTO_KEY = 'turtle-auto-accept'; // friends walk right in (on unless turned off)
 const autoAccept = () => localStorage.getItem(AUTO_KEY) !== '0';
 function onKnock(from, byCode) {
   const f = friendOf(from), no = () => netSend({ t: 'answer', to: from, yes: false });
   if (net.guests.has(from)) return netSend({ t: 'answer', to: from, yes: true });
-  if (visit || net.guests.size >= MAX_GUESTS || (!f && !byCode)) return no();
+  if (visit || net.guests.size >= MAX_GUESTS || (!f && !byCode) || snubbing(from)) return no();
   const letIn = () => {
     if (visit || net.guests.size >= MAX_GUESTS) return no();
     if (!netSend({ t: 'answer', to: from, yes: true })) return;
@@ -4421,7 +4427,7 @@ function onKnock(from, byCode) {
   if (f && !byCode && autoAccept()) return letIn(); // friends just walk in, no need to ask
   askNet(f ? `🔔 ${f.name} wants to visit!` : '🔔 Someone used your visit code!',
     f ? `They'd like to look around ${yardName}. They can't change anything.` : `Only let them in if you know who it is. They can look around ${yardName}, but can't change anything.`,
-    'Let them in', 'Not now', letIn, no);
+    'Let them in', 'Not now', letIn, () => { snub(from); no(); });
 }
 function dropGuestTurtle(g) { // a visitor went home: their turtle goes with them
   turtles = turtles.filter(t => !(t.guest && (!g || t.guest === g)));
@@ -5006,7 +5012,7 @@ function renderChallenge() {
 chSetup.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const act = b.dataset.act, t = turtles[+b.dataset.i];
-  if (b.classList.contains('decline')) { relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; chEl.hidden = true; return; }
+  if (b.classList.contains('decline')) { snub(ch.inc.from); relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; chEl.hidden = true; return; }
   if (b.classList.contains('cancel')) { relay(ch.out.to, { k: 'ch-off', id: ch.out.id }); ch.out = null; return renderChallenge(); }
   if (act === 'game') { ch.g = b.dataset.g; return renderChallenge(); }
   if (act === 'me') { ch.me = t; return renderChallenge(); }
@@ -5019,7 +5025,7 @@ chSetup.addEventListener('click', e => {
 chEl.querySelector('.close').onclick = () => closeChallenge();
 chEl.addEventListener('click', e => { if (e.target === chEl) closeChallenge(); });
 function closeChallenge() {
-  if (ch.inc) { relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; }
+  if (ch.inc) { snub(ch.inc.from); relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; }
   chEl.hidden = true;
   if (ch.m) { finishMatch(ch.m); ch.m = null; } // closing early still counts: the result is applied, just not shown
 }
@@ -5030,6 +5036,8 @@ document.getElementById('challenge-btn').onclick = () => openChallenge(isPicked(
 // ----- friend challenges: offer -> they pick a turtle and roll the seed -> both games play the same match -----
 function sendChallenge(to) {
   const me = ch.me; if (!me) return;
+  const wait = coolLeft(to);
+  if (wait) return say(`⏳ ${friendName(to)} just said no. Try again in ${Math.ceil(wait / 60e3)} min`, 3000);
   const id = Math.random().toString(36).slice(2), p = snap(me);
   if (!relay(to, { k: 'ch', id, g: ch.g, turtle: p })) return say('📶 Not connected yet. Try again in a moment', 2500);
   ch.out = { to, id, g: ch.g, p };
@@ -5039,15 +5047,16 @@ function sendChallenge(to) {
 function onChallengeMsg(from, d) {
   if (d.k === 'ch') {
     if (!GAMES[d.g] || !d.turtle || typeof d.turtle !== 'object' || typeof d.id !== 'string') return;
+    if (snubbing(from)) return relay(from, { k: 'ch-no', id: d.id });
     if (visit || ch.m || ch.inc || ch.out || wild.open) return relay(from, { k: 'ch-no', id: d.id, busy: true });
     const p = cleanTurtle(d.turtle), G = GAMES[d.g];
     askNet(`${G.icon} ${friendName(from)} challenges you!`, `${p.name} wants a ${G.name.toLowerCase()} against one of your turtles. The winner gets ⭐ stars!`, 'Pick a turtle', 'No thanks',
-      () => { ch.inc = { from, id: d.id, g: d.g, p }; openChallenge(); }, () => relay(from, { k: 'ch-no', id: d.id }));
+      () => { ch.inc = { from, id: d.id, g: d.g, p }; openChallenge(); }, () => { snub(from); relay(from, { k: 'ch-no', id: d.id }); });
   } else if (d.k === 'ch-off') {
     if (ch.inc?.id === d.id) { ch.inc = null; chEl.hidden = true; say(`${friendName(from)} called off the challenge`, 2500); }
   } else if (ch.out?.to === from && ch.out.id === d.id) {
     const o = ch.out; ch.out = null;
-    if (d.k === 'ch-no') { renderChallenge(); return say(d.busy ? `${friendName(from)} is busy right now` : `${friendName(from)} said no thanks`, 3000); }
+    if (d.k === 'ch-no') { if (!d.busy) cooled.set(from, Date.now() + SNUB_MS); renderChallenge(); return say(d.busy ? `${friendName(from)} is busy right now` : `${friendName(from)} said no thanks`, 3000); }
     if (d.k === 'ch-yes' && d.turtle && typeof d.turtle === 'object' && Number.isFinite(d.seed)) playMatch({ g: o.g, kind: 'friend', sides: [o.p, cleanTurtle(d.turtle)], mine: [true, false], seed: d.seed });
   }
 }
