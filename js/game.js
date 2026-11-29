@@ -403,7 +403,7 @@ function drawYard(v) {
 // v3 keeps several yards. The yard on screen lives in the usual globals; the others are stored packed.
 // Older saves (v2, v1) are read once and become "My Yard"; the v2 save is left untouched as a backup.
 const SAVE3 = 'turtle-save-v3', SAVE = 'turtle-save-v2', OLD_SAVE = 'turtle-save-v1';
-const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph'];
+const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'chDay'];
 let yards = [null], yardIdx = 0, yardName = 'My Yard';
 const packTurtle = t => Object.fromEntries(KEEP.map(k => [k, t[k]]));
 let wildPool = [], wildNets = [0, 0, 0], strayDone = -1; // released + native wild turtles (shared across yards), nets owned per tier
@@ -716,7 +716,7 @@ function showAway(report, where) {
     if (s.happy < 30) now.push('😢 sad');
     if (s.social < MOOD.lonely) now.push('🤗 lonely');
     if (!now.length) now.push('😊 doing great');
-    lines.push(`<div class="who">🐢 ${t.name}</div><div>${bits.length ? bits.join(', ') + '.' : 'Mostly napped.'}</div><div>Now: ${now.join(' · ')}</div>`);
+    lines.push(`<div class="who">${turtleThumb(t, 32)}${esc(t.name)}</div><div>${bits.length ? bits.join(', ') + '.' : 'Mostly napped.'}</div><div>Now: ${now.join(' · ')}</div>`);
   }
   const extra = [];
   if (report.dryAt !== null) extra.push(`💧 The water bowl ran dry ${fmtTime(report.dryAt)} after you left.`);
@@ -1438,27 +1438,32 @@ function drawTurtle(time, c = ctx) {
   c.beginPath(); c.ellipse(T.x + S * 0.15, T.y + S * 0.2, S * 1.15, S * 1.0 * wide, T.a, 0, 7); c.fill();
 
   const { skin, skinDark, skinLight } = L;
-  // legs
+  // legs (clamped to max reach from hip so fast movement doesn't over-stretch)
+  const maxLegReach = S * 0.95;
   T.feet.forEach((f, i) => {
     const Lg = LEGS[i], hip = toWorld(Lg.hx, Lg.hy * wide);
     const lift = f.t < 1 ? Math.sin(Math.PI * f.t) : 0;
+    const reach = maxLegReach * (1 + lift * 0.15);
+    const dx = f.x - hip.x, dy = f.y - hip.y, dist = Math.hypot(dx, dy);
+    const fx = dist > reach && dist > 0 ? hip.x + (dx / dist) * reach : f.x;
+    const fy = dist > reach && dist > 0 ? hip.y + (dy / dist) * reach : f.y;
     const w = S * 0.36 * (1 + lift * 0.15);
     c.lineCap = 'round';
     c.strokeStyle = skinDark; c.lineWidth = w + 3;
-    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(f.x, f.y); c.stroke();
+    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(fx, fy); c.stroke();
     c.strokeStyle = lift > 0 ? skinLight : skin; c.lineWidth = w;
-    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(f.x, f.y); c.stroke();
+    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(fx, fy); c.stroke();
     const fr = S * 0.22 * (1 + lift * 0.2);
-    c.fillStyle = skinDark; c.beginPath(); c.arc(f.x, f.y, fr + 1.5, 0, 7); c.fill();
-    c.fillStyle = lift > 0 ? skinLight : skin; c.beginPath(); c.arc(f.x, f.y, fr, 0, 7); c.fill();
+    c.fillStyle = skinDark; c.beginPath(); c.arc(fx, fy, fr + 1.5, 0, 7); c.fill();
+    c.fillStyle = lift > 0 ? skinLight : skin; c.beginPath(); c.arc(fx, fy, fr, 0, 7); c.fill();
     // adult scale spots on the feet
-    if (g > 0.5) { c.fillStyle = skinDark; c.globalAlpha = (g - 0.5) * 1.4; c.beginPath(); c.arc(f.x - fr * 0.3, f.y - fr * 0.2, fr * 0.22, 0, 7); c.arc(f.x + fr * 0.3, f.y + fr * 0.25, fr * 0.18, 0, 7); c.fill(); c.globalAlpha = 1; }
-    const out = Math.atan2(f.y - hip.y, f.x - hip.x);
+    if (g > 0.5) { c.fillStyle = skinDark; c.globalAlpha = (g - 0.5) * 1.4; c.beginPath(); c.arc(fx - fr * 0.3, fy - fr * 0.2, fr * 0.22, 0, 7); c.arc(fx + fr * 0.3, fy + fr * 0.25, fr * 0.18, 0, 7); c.fill(); c.globalAlpha = 1; }
+    const out = Math.atan2(fy - hip.y, fx - hip.x);
     c.fillStyle = '#ece4cc';
     const cr = Math.max(1, S * 0.06 * L.claw);
     for (let k = -1; k <= 1; k++) {
       const a = out + k * 0.5;
-      c.beginPath(); c.ellipse(f.x + Math.cos(a) * (fr + cr * 0.6), f.y + Math.sin(a) * (fr + cr * 0.6), cr * 1.3, cr * 0.7, a, 0, 7); c.fill();
+      c.beginPath(); c.ellipse(fx + Math.cos(a) * (fr + cr * 0.6), fy + Math.sin(a) * (fr + cr * 0.6), cr * 1.3, cr * 0.7, a, 0, 7); c.fill();
     }
   });
 
@@ -1468,7 +1473,7 @@ function drawTurtle(time, c = ctx) {
   c.fillStyle = skin; c.strokeStyle = skinDark; c.lineWidth = 1.5;
   c.beginPath(); c.moveTo(tl.x, tl.y); c.quadraticCurveTo(tb.x, tb.y, tt.x, tt.y); c.lineTo(tr.x, tr.y); c.closePath(); c.fill(); c.stroke();
 
-  // neck + head (head lags behind the body like a spring)
+  // neck + head (head lags behind the body like a spring, clamped to max neck reach)
   const base = toWorld(0.75, 0);
   const reach = (0.5 + 0.5 * T.headExt) * S * lerp(1.15, 1, g);
   let tgt = toWorld(0.75 + reach / S, 0);
@@ -1481,7 +1486,10 @@ function drawTurtle(time, c = ctx) {
     tgt = { x: base.x + Math.cos(T.a + rel) * reach, y: base.y + Math.sin(T.a + rel) * reach };
   }
   T.head.x = lerp(T.head.x, tgt.x, 0.2); T.head.y = lerp(T.head.y, tgt.y, 0.2);
-  const hx = T.head.x, hy = T.head.y;
+  const maxHeadReach = reach * 1.15;
+  const hdx = T.head.x - base.x, hdy = T.head.y - base.y, hdist = Math.hypot(hdx, hdy);
+  const hx = hdist > maxHeadReach && hdist > 0 ? base.x + (hdx / hdist) * maxHeadReach : T.head.x;
+  const hy = hdist > maxHeadReach && hdist > 0 ? base.y + (hdy / hdist) * maxHeadReach : T.head.y;
   T.headA = Math.atan2(hy - base.y, hx - base.x);
   const nw = S * 0.42 * L.neck;
   c.lineCap = 'round';
@@ -1630,6 +1638,313 @@ function drawTurtle(time, c = ctx) {
     c.beginPath(); c.arc(bx - 18, by + 23, 2.5, 0, 7); c.fill();
     drawEmoji(c, need, bx, by + 1, 18);
   }
+}
+function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
+  const c = canvasOrCtx.getContext ? canvasOrCtx.getContext('2d') : canvasOrCtx;
+  const w = opts.width ?? canvasOrCtx.width ?? 64;
+  const h = opts.height ?? canvasOrCtx.height ?? 64;
+  const time = opts.time ?? 0;
+
+  // look() and G() read the module's current turtle (T), so point it at this one and put it back after
+  const prevT = T;
+  T = turtle;
+
+  const g = typeof G === 'function' ? G() : (turtle.g ?? turtle.growth ?? 0.5);
+  const L = typeof look === 'function' ? look(g) : (turtle.look ?? {});
+  const wide = 1 + 0.25 * (turtle.chub ?? 0);
+  const ar = L.aspect ?? 0.84;
+  const k = ar / 0.84;
+  const hs = L.head ?? 1;
+  const headReachNorm = (0.5 + 0.5 * (turtle.headExt ?? 0.6)) * (typeof lerp === 'function' ? lerp(1.05, 0.9, g) : 0.95);
+  const tailReachNorm = Math.max(L.tail ?? 1.25, 1.0);
+  const spikePad = (turtle.morph || {}).spikes ? 0.32 : 0.12;
+
+  // Forward tip (head + snout + claw) vs rear tip (tail), plus lateral legs/shell/spikes
+  const frontExtent = 0.72 + headReachNorm + 0.44 * hs + spikePad;
+  const backExtent = tailReachNorm + spikePad;
+  const sideExtent = Math.max(1.15 * wide + spikePad, wide * (ar + 0.25) + spikePad);
+
+  const alongSpan = frontExtent + backExtent;
+  const acrossSpan = sideExtent * 2;
+  const maxDim = Math.max(alongSpan, acrossSpan);
+
+  // Leave ~14% padding around the full rotated silhouette
+  const S = opts.scale ?? (Math.min(w, h) * 0.86) / maxDim;
+
+  const angle = opts.angle ?? -0.25; // slight upward/right menu pose
+  // Shift center opposite the longer forward reach so the bounding box stays centered
+  const localCenterOffset = (frontExtent - backExtent) * 0.5;
+  const cx = w * 0.5 - Math.cos(angle) * localCenterOffset * S;
+  const cy = h * 0.5 - Math.sin(angle) * localCenterOffset * S;
+
+  const localToWorld = (lx, ly) => {
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    return {
+      x: cx + (lx * cos - ly * sin) * S,
+      y: cy + (lx * sin + ly * cos) * S
+    };
+  };
+
+  c.save();
+  c.clearRect(0, 0, w, h);
+
+  const { skin = '#6d9b58', skinDark = '#3f5f32', skinLight = '#94be7c' } = L;
+
+  // Subtle icon shadow
+  c.fillStyle = '#00000028';
+  c.beginPath();
+  c.ellipse(cx + S * 0.1, cy + S * 0.14, S * 1.0, S * 0.88 * wide, angle, 0, Math.PI * 2);
+  c.fill();
+
+  // Legs (tucked slightly closer to keep full claw silhouette inside thumb)
+  const defaultLegs = [
+    { hx: 0.48, hy: -0.58, fx: 0.82, fy: -0.84 },
+    { hx: 0.48, hy: 0.58, fx: 0.82, fy: 0.84 },
+    { hx: -0.48, hy: -0.58, fx: -0.82, fy: -0.84 },
+    { hx: -0.48, hy: 0.58, fx: -0.82, fy: 0.84 }
+  ];
+  const legDefs = typeof LEGS !== 'undefined' && Array.isArray(LEGS) && LEGS.length === 4 ? LEGS : defaultLegs;
+
+  legDefs.forEach((Lg, i) => {
+    const hip = localToWorld(Lg.hx, Lg.hy * wide);
+    const footTarget = turtle.feet?.[i] && turtle.S
+      ? localToWorld(
+          typeof clamp === 'function' ? clamp((turtle.feet[i].x - turtle.x) / turtle.S, -0.95, 0.95) : Lg.fx,
+          typeof clamp === 'function' ? clamp((turtle.feet[i].y - turtle.y) / turtle.S, -0.95, 0.95) : Lg.fy
+        )
+      : localToWorld(Lg.fx ?? Lg.hx * 1.45, Lg.fy ?? Lg.hy * 1.35 * wide);
+
+    const wLeg = S * 0.34;
+    c.lineCap = 'round';
+    c.strokeStyle = skinDark;
+    c.lineWidth = wLeg + 2.5;
+    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(footTarget.x, footTarget.y); c.stroke();
+
+    c.strokeStyle = skin;
+    c.lineWidth = wLeg;
+    c.beginPath(); c.moveTo(hip.x, hip.y); c.lineTo(footTarget.x, footTarget.y); c.stroke();
+
+    const fr = S * 0.2;
+    c.fillStyle = skinDark;
+    c.beginPath(); c.arc(footTarget.x, footTarget.y, fr + 1.2, 0, Math.PI * 2); c.fill();
+    c.fillStyle = skin;
+    c.beginPath(); c.arc(footTarget.x, footTarget.y, fr, 0, Math.PI * 2); c.fill();
+
+    const out = Math.atan2(footTarget.y - hip.y, footTarget.x - hip.x);
+    c.fillStyle = '#ece4cc';
+    const cr = Math.max(1, S * 0.055 * (L.claw ?? 1));
+    for (let k = -1; k <= 1; k++) {
+      const a = out + k * 0.5;
+      c.beginPath();
+      c.ellipse(
+        footTarget.x + Math.cos(a) * (fr + cr * 0.5),
+        footTarget.y + Math.sin(a) * (fr + cr * 0.5),
+        cr * 1.25,
+        cr * 0.65,
+        a,
+        0,
+        Math.PI * 2
+      );
+      c.fill();
+    }
+  });
+
+  // Tail
+  const tb = localToWorld(-0.82, 0);
+  const tt = localToWorld(-(L.tail ?? 1.25), 0);
+  const tl = localToWorld(-0.82, -0.13);
+  const tr = localToWorld(-0.82, 0.13);
+  c.fillStyle = skin;
+  c.strokeStyle = skinDark;
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.moveTo(tl.x, tl.y);
+  c.quadraticCurveTo(tb.x, tb.y, tt.x, tt.y);
+  c.lineTo(tr.x, tr.y);
+  c.closePath();
+  c.fill();
+  c.stroke();
+
+  // Neck + Head
+  const base = localToWorld(0.72, 0);
+  const reach = headReachNorm * S;
+  const hx = base.x + Math.cos(angle) * reach;
+  const hy = base.y + Math.sin(angle) * reach;
+  const nw = S * 0.4 * (L.neck ?? 1);
+
+  c.lineCap = 'round';
+  c.strokeStyle = skinDark;
+  c.lineWidth = nw + 2.5;
+  c.beginPath(); c.moveTo(base.x, base.y); c.lineTo(hx, hy); c.stroke();
+
+  c.strokeStyle = skin;
+  c.lineWidth = nw;
+  c.beginPath(); c.moveTo(base.x, base.y); c.lineTo(hx, hy); c.stroke();
+
+  if ((L.stripes ?? 0) > 0) {
+    const nx = -Math.sin(angle) * nw * 0.22;
+    const ny = Math.cos(angle) * nw * 0.22;
+    c.strokeStyle = `rgba(236,206,92,${L.stripes * 0.85})`;
+    c.lineWidth = Math.max(1, S * 0.038);
+    for (const s of [-1, 1]) {
+      c.beginPath(); c.moveTo(base.x + nx * s, base.y + ny * s); c.lineTo(hx + nx * s, hy + ny * s); c.stroke();
+    }
+  }
+
+  c.save();
+  c.translate(hx, hy);
+  c.rotate(angle);
+  c.fillStyle = skin;
+  c.strokeStyle = skinDark;
+  c.lineWidth = 1.5;
+  c.beginPath(); c.ellipse(S * 0.08 * hs, 0, S * 0.34 * hs, S * 0.26 * hs, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+
+  c.fillStyle = skinLight;
+  c.beginPath(); c.ellipse(S * 0.05 * hs, -S * 0.06 * hs, S * 0.17 * hs, S * 0.09 * hs, 0, 0, Math.PI * 2); c.fill();
+
+  const er = S * 0.12 * (L.eye ?? 1);
+  for (const sgn of [-1, 1]) {
+    const ex = S * 0.14 * hs, ey = sgn * S * 0.2 * hs;
+    if (g > 0.6) {
+      c.fillStyle = '#c9a23a';
+      c.beginPath(); c.arc(ex, ey, er * 1.15, 0, Math.PI * 2); c.fill();
+    }
+    c.fillStyle = L.eyeCol ?? '#1b1b1b';
+    c.beginPath(); c.arc(ex, ey, er, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff';
+    c.beginPath(); c.arc(ex + er * 0.3, ey - er * 0.3, er * 0.35, 0, Math.PI * 2); c.fill();
+  }
+  c.restore();
+
+  // Shell
+  c.save();
+  c.translate(cx, cy);
+  c.rotate(angle);
+  c.scale(1, wide);
+
+  const sg = c.createRadialGradient(-S * 0.2, -S * 0.25, S * 0.1, 0, 0, S * 1.1);
+  sg.addColorStop(0, L.shellHi ?? '#8ab86a');
+  sg.addColorStop(0.7, L.shellMid ?? '#5c8a43');
+  sg.addColorStop(1, L.shellLo ?? '#3b5d29');
+
+  const Mo = turtle.morph || {};
+  if (Mo.spikes && typeof angDiff === 'function') {
+    const n = 18, len = Math.max(S * 0.28, 4), half = (Math.PI / n) * 0.7;
+    for (let i = 0; i < n; i++) {
+      const a = ((i + 0.5) / n) * Math.PI * 2;
+      if (Math.abs(angDiff(a, 0)) < 0.5 || Math.abs(angDiff(a, Math.PI)) < 0.4) continue;
+      const pt = (ang, scaleK) => [Math.cos(ang) * (S * scaleK), Math.sin(ang) * (S * ar * scaleK)];
+      const [bx1, by1] = pt(a - half, 0.92), [bx2, by2] = pt(a + half, 0.92), [tx, ty] = pt(a, 1 + len / S);
+      c.fillStyle = L.rim ?? '#2c4020';
+      c.beginPath(); c.moveTo(bx1, by1); c.lineTo(tx, ty); c.lineTo(bx2, by2); c.closePath(); c.fill();
+    }
+  }
+
+  c.fillStyle = L.rim ?? '#2c4020';
+  c.beginPath(); c.ellipse(0, 0, S + 2, S * ar + 2, 0, 0, Math.PI * 2); c.fill();
+
+  c.fillStyle = sg;
+  c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, Math.PI * 2); c.fill();
+
+  c.strokeStyle = L.rim ?? '#2c4020';
+  c.lineWidth = Math.max(1, S * 0.04);
+  const marg = Math.round(typeof lerp === 'function' ? lerp(16, 24, g) : 20);
+  for (let i = 0; i < marg; i++) {
+    const a = (i / marg) * Math.PI * 2;
+    c.beginPath();
+    c.moveTo(Math.cos(a) * S * 0.82, Math.sin(a) * S * ar * 0.81);
+    c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar);
+    c.stroke();
+  }
+  c.beginPath(); c.ellipse(0, 0, S * 0.82, S * ar * 0.81, 0, 0, Math.PI * 2); c.stroke();
+
+  c.lineWidth = Math.max(1, S * 0.05);
+  const scutes = [];
+  for (const y of [-1, 1]) for (const x of [-0.42, 0, 0.42]) scutes.push([x * S, y * S * 0.4 * k, S * 0.24, L.scute ?? '#68994c']);
+  for (const x of [-0.5, 0, 0.5]) scutes.push([x * S, 0, S * 0.22, L.spine ?? '#79ab5a']);
+  for (const [x, y, r, col] of scutes) {
+    if (typeof hex === 'function') {
+      hex(c, x, y, r, Math.PI / 6);
+    } else {
+      c.beginPath(); c.arc(x, y, r * 0.85, 0, Math.PI * 2);
+    }
+    c.fillStyle = col;
+    c.fill();
+    c.stroke();
+  }
+
+  if (Mo.pattern === 'spots') {
+    c.fillStyle = Mo.color === 'albino'
+      ? 'rgba(230,170,140,0.9)'
+      : (typeof LIGHT_SHELL !== 'undefined' && LIGHT_SHELL.has(Mo.color))
+        ? 'rgba(90,52,20,0.75)'
+        : 'rgba(250,214,92,0.9)';
+    for (const [x, y, r] of scutes) {
+      for (let i = 0; i < 3; i++) {
+        const a = i * 2.1 + x * 0.1;
+        c.beginPath();
+        c.arc(x + Math.cos(a) * r * 0.45, y + Math.sin(a) * r * 0.45, Math.max(0.8, r * 0.15), 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+
+  if (Mo.pattern === 'stripes') {
+    c.save();
+    c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, Math.PI * 2); c.clip();
+    c.strokeStyle = (typeof LIGHT_SHELL !== 'undefined' && LIGHT_SHELL.has(Mo.color))
+      ? 'rgba(90,52,20,0.6)'
+      : 'rgba(240,200,70,0.75)';
+    c.lineWidth = Math.max(1, S * 0.065);
+    c.lineCap = 'round';
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      c.beginPath();
+      c.moveTo(Math.cos(a) * S * 0.25, Math.sin(a) * S * ar * 0.25);
+      c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  if (Mo.color === 'gold') {
+    c.save();
+    c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, Math.PI * 2); c.clip();
+    const sx = ((time * 0.5) % 2.4 - 1.2) * S;
+    const sg2 = c.createLinearGradient(sx - S * 0.3, 0, sx + S * 0.3, 0);
+    sg2.addColorStop(0, 'rgba(255,255,230,0)');
+    sg2.addColorStop(0.5, 'rgba(255,255,230,0.55)');
+    sg2.addColorStop(1, 'rgba(255,255,230,0)');
+    c.fillStyle = sg2;
+    c.fillRect(-S, -S, S * 2, S * 2);
+    c.restore();
+  }
+
+  // Dome highlight
+  c.fillStyle = `rgba(255,255,255,${typeof lerp === 'function' ? lerp(0.3, 0.12, g) : 0.2})`;
+  c.beginPath();
+  c.ellipse(-S * 0.15, -S * 0.3 * k, S * 0.45, S * 0.18, -0.2, 0, Math.PI * 2);
+  c.fill();
+
+  c.restore(); // shell
+  c.restore(); // outer
+
+  T = prevT;
+}
+
+// a little <img> of a turtle for sheets and lists (drawn once per look, then cached)
+const thumbCache = new Map();
+function turtleThumb(t, px = 40) {
+  const p = { ...t, feet: null, headExt: 1, st: { health: 100, ...(t.st || {}) }, tint: t.tint || { shell: 0, skin: 0, light: 0 }, morph: t.morph || {}, growth: clamp(+t.growth || 0, 0, 1), chub: +t.chub || 0 };
+  const key = [p.name, p.born, p.growth.toFixed(2), p.chub.toFixed(2), Math.min(SICK, Math.round(p.st.health / 5) * 5), JSON.stringify(p.morph), JSON.stringify(p.tint), px].join('|');
+  let src = thumbCache.get(key);
+  if (!src) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = px * 2; // 2x for sharp screens
+    drawTurtlePreview(p, cv, { width: cv.width, height: cv.height }); src = cv.toDataURL();
+    if (thumbCache.size > 200) thumbCache.clear();
+    thumbCache.set(key, src);
+  }
+  return `<img class="pv" src="${src}" width="${px}" height="${px}" alt="">`;
 }
 
 function drawBowl(time) {
@@ -2830,7 +3145,7 @@ function openYards(moving = null) {
   yardsEl.querySelector('.list').innerHTML = yards.map((_, i) => {
     const s = yardSummary(i), full = s.count >= s.fits;
     if (moving && i === yardIdx) return '';
-    return `<button class="yd ${i === yardIdx ? 'here' : ''}" data-i="${i}" ${moving && full ? 'disabled' : ''}><b>${esc(s.name)}</b><span class="st">${moving && full ? 'Full' : s.st}</span><small>${s.info}</small></button>`;
+    return `<button class="yd ${i === yardIdx ? 'here' : ''}" data-i="${i}" ${moving && full ? 'disabled' : ''}><b>${esc(s.name)}</b><span class="st">${moving && full ? 'Full' : s.st}</span><small>${s.info}</small><span class="pvs">${yardTurtles(i).list.map(t => turtleThumb(t, 28)).join('')}</span></button>`;
   }).join('');
   yardsEl.querySelector('.acts').innerHTML = moving ? '' : `<button class="rename">✏️ Rename ${esc(yardName)}</button><button class="backup">💾 Save &amp; load game</button>`
     + (yards.length < MAX_YARDS ? `<button class="buy" ${stars < yardCost() ? 'disabled' : ''}>🏞️ Build another yard · ⭐ ${yardCost()}</button>` : '');
@@ -3747,7 +4062,7 @@ document.getElementById('away-ok').onclick = () => { document.getElementById('aw
 const menu = document.getElementById('menu');
 stageEl.addEventListener('click', () => {
   if (!isPicked()) return openRoster();
-  menu.querySelector('.title').textContent = `🐢 ${sel.name}`;
+  menu.querySelector('.title').innerHTML = `${turtleThumb(sel, 56)}${esc(sel.name)}`;
   menu.querySelector('.persona').textContent = personality(sel.traits);
   const mi = morphInfo(sel);
   menu.querySelector('.age').textContent = (sel.guest ? `🏡 Visiting from ${friendName(sel.guest)}'s yard · ` : '') + `🎂 ${ageText(sel)}` + (mi.label ? ` · ${mi.rarity >= 3 ? '🌟' : '✨'} ${mi.label} (${RARITY_NAMES[mi.rarity]})` : '');
@@ -3794,7 +4109,7 @@ function openRoster() {
     const s = t.st, well = (s.health + s.hunger + s.thirst + s.happy) / 4;
     const col = well < 30 ? '#ef6a5a' : well < 55 ? '#f2c14e' : '#8fd16a';
     const stage = t.growth >= 1 ? 'Adult' : stageOf(t.growth);
-    return `<button class="who" data-i="${turtles.indexOf(t)}"><b>${esc(t.name)}</b><span class="chips">${statusIcons(t)}</span>`
+    return `<button class="who" data-i="${turtles.indexOf(t)}">${turtleThumb(t, 44)}<b>${esc(t.name)}</b><span class="chips">${statusIcons(t)}</span>`
       + `<small>${stage} · ${ageText(t)} · ${personality(t.traits)}${morphInfo(t).label ? ' · ' + (morphInfo(t).rarity >= 3 ? '🌟 ' : '✨ ') + morphInfo(t).label : ''}</small><span class="well"><i style="width:${well.toFixed(0)}%;background:${col}"></i></span></button>`;
   }).join('');
   roster.hidden = false;
@@ -4613,7 +4928,8 @@ const powerOf = (p, g) => skillOf(p, g) * formOf(p);
 const ratingOf = (p, g) => Math.round(powerOf(p, g) * 100);
 const formTags = p => [[stOf(p, 'energy', 85) < 40, '💤 sleepy'], [stOf(p, 'health', 100) < 60, '🤒 unwell'], [stOf(p, 'hunger', 80) < 30, '🥬 hungry'],
   [stOf(p, 'thirst', 80) < 30, '💧 thirsty'], [stOf(p, 'happy', 70) < 30, '😢 sad']].filter(x => x[0]).map(x => x[1]);
-const cantPlay = p => (stOf(p, 'health', 100) < SICK ? '🤒 too sick' : stOf(p, 'energy', 85) < 12 ? '💤 too sleepy' : '');
+const today = () => new Date().toDateString(), playedToday = p => p.chDay === today(); // one challenge a day per turtle
+const cantPlay = p => (playedToday(p) ? '✅ played today' : stOf(p, 'health', 100) < SICK ? '🤒 too sick' : stOf(p, 'energy', 85) < 12 ? '💤 too sleepy' : '');
 const snap = t => JSON.parse(JSON.stringify(cleanTurtle(packTurtle(t)))); // a frozen copy: what both games simulate with
 
 function simMatch(g, pa, pb, seed) { // -> { f: frames, win: 0 | 1 }
@@ -4657,12 +4973,12 @@ const ch = { g: 'race', me: null, m: null, out: null, inc: null }; // me = your 
 const myTurtles = () => turtles.filter(own);
 function openChallenge(t = sel) {
   if (visit) return say('🏆 Challenges wait until you are home', 2500);
-  ch.me = own(t) ? t : myTurtles()[0];
+  ch.me = own(t) && !cantPlay(t) ? t : myTurtles().find(x => !cantPlay(x)) || (own(t) ? t : myTurtles()[0]); // start on a turtle that can still play today
   chEl.hidden = false; netStart(); renderChallenge();
 }
 const turtleBtn = (t, g, on, act) => {
   const no = cantPlay(t), tags = formTags(t);
-  return `<button class="tt ${on ? 'on' : ''}" data-act="${act}" data-i="${turtles.indexOf(t)}" ${no ? 'disabled' : ''}><b>${esc(t.name)}</b><small>💪 ${ratingOf(t, g)}${no ? ` · ${no}` : tags.length ? ` · ${tags.join(' ')}` : ''}</small></button>`;
+  return `<button class="tt ${on ? 'on' : ''}" data-act="${act}" data-i="${turtles.indexOf(t)}" ${no ? 'disabled' : ''}>${turtleThumb(t, 36)}<span><b>${esc(t.name)}</b><small>💪 ${ratingOf(t, g)}${no ? ` · ${no}` : tags.length ? ` · ${tags.join(' ')}` : ''}</small></span></button>`;
 };
 function renderChallenge() {
   if (chEl.hidden || ch.m) return;
@@ -4672,19 +4988,19 @@ function renderChallenge() {
     const { from, g, p } = ch.inc, G = GAMES[g];
     h2.textContent = `${G.icon} ${friendName(from)} wants a ${G.name.toLowerCase()}!`;
     sub.textContent = `Their ${p.name} (💪 ${ratingOf(p, g)}) is ready. Pick your turtle: ${G.name.toLowerCase()} is all about ${G.edge}.`;
-    chSetup.innerHTML = `<div class="tts">${myTurtles().map(t => turtleBtn(t, g, false, 'accept')).join('')}</div><button class="act decline">No thanks</button>`;
+    chSetup.innerHTML = `<div class="foe">${turtleThumb(p, 56)}<span><b>${esc(p.name)}</b><small>${esc(friendName(from))}'s turtle · 💪 ${ratingOf(p, g)}</small></span></div><b>Your turtle</b><div class="tts">${myTurtles().map(t => turtleBtn(t, g, false, 'accept')).join('')}</div><button class="act decline">No thanks</button>`;
     return;
   }
   const g = ch.g, G = GAMES[g], me = ch.me && turtles.includes(ch.me) ? ch.me : (ch.me = myTurtles()[0]);
   h2.textContent = '🏆 Challenges';
-  sub.textContent = `${G.name} is all about ${G.edge}. Sleepy, hungry or unwell turtles do worse, and losers come home worn out.`;
+  sub.textContent = `${G.name} is all about ${G.edge}. Each turtle gets one challenge a day. Sleepy, hungry or unwell turtles do worse, and losers come home worn out.`;
   if (ch.out) { chSetup.innerHTML = `<div class="wait">📨 Waiting for ${esc(friendName(ch.out.to))} to pick a turtle…</div><button class="act cancel">Cancel challenge</button>`; return; }
   const ready = !cantPlay(me), others = myTurtles().filter(t => t !== me);
   const opp = (act, id, label, small, prize, ok = true) => `<div class="opp"><span>${label}<small>${small}</small></span><button class="act go" data-act="${act}" data-id="${esc(id)}" ${ok && ready ? '' : 'disabled'}>${prize}</button></div>`;
   chSetup.innerHTML = `<div class="games">${Object.entries(GAMES).map(([k, x]) => `<button data-act="game" data-g="${k}" class="${k === g ? 'on' : ''}">${x.icon}<small>${x.name}</small></button>`).join('')}</div>`
     + `<b>Your turtle</b><div class="tts">${myTurtles().map(t => turtleBtn(t, g, t === me, 'me')).join('')}</div><b>Take on</b>`
     + opp('wild', '', '🌿 A wild rival', 'A turtle about your size', `⭐ ~${PRIZE.wild}`)
-    + others.map(t => { const no = cantPlay(t); return opp('own', turtles.indexOf(t), `🐢 ${esc(t.name)}`, no || `Practice · 💪 ${ratingOf(t, g)}`, `⭐ ~${PRIZE.own}`, !no); }).join('')
+    + others.map(t => { const no = cantPlay(t); return opp('own', turtles.indexOf(t), `${turtleThumb(t, 32)}${esc(t.name)}`, no || `Practice · 💪 ${ratingOf(t, g)}`, `⭐ ~${PRIZE.own}`, !no); }).join('')
     + (RELAY_URL ? friends.map(f => { const on = net.online.has(f.id); return opp('friend', f.id, `👫 ${esc(f.name)}`, on ? 'Online: they pick a turtle' : 'Not online', `📨 ⭐ ~${PRIZE.friend}`, on && net.up); }).join('') : '');
 }
 chSetup.addEventListener('click', e => {
@@ -4748,7 +5064,7 @@ function playMatch(m) {
   m.res = simMatch(m.g, m.P[0], m.P[1], m.seed);
   m.dur = (m.g === 'soccer' ? m.res.f.length * 1.4 : (m.res.f.length - 1) / TICK) + 0.8;
   m.t = 0; m.last = performance.now(); m.cap = '';
-  m.sides.forEach((p, i) => { if (m.mine[i]) { const f = findMine(p); if (f?.live) wakeUp(f.t); } }); // nobody plays asleep
+  m.sides.forEach((p, i) => { if (m.mine[i]) { const f = findMine(p); if (f) { f.t.chDay = today(); if (f.live) wakeUp(f.t); } } }); // uses up today's challenge (even if closed early); nobody plays asleep
   m.ts = m.sides.map((p, i) => { const t = makeTurtle({ ...p, gut: [], x: i ? 380 : 220, y: m.g === 'race' ? (i ? 200 : 100) : 150, a: m.g === 'tug' ? (i ? 0 : Math.PI) : i && m.g !== 'race' ? Math.PI : 0 }); t.rest = null; use(t); resetFeet(); return t; }); // each faces its starting direction
   use(sel); m.ball = { x: 300, y: 150 };
   ch.m = m; chEl.hidden = false; chSetup.hidden = true; chArena.hidden = false; chArena.querySelector('.again').hidden = true;
@@ -5238,7 +5554,7 @@ function renderWildPanel() {
   p.hidden = !t; if (!t) return;
   const w = t.wild, x = wildnessOf(w), mood = x <= 0.12 ? 'Still tame' : x < 0.5 ? 'Getting wild' : x < 1 ? 'Wild' : 'Feral';
   const who = w.origin === 'stray' ? '✨ A stray, just passing through' : w.origin === 'native' ? 'A wild native turtle' : `Released ${agoText(Date.now() - w.releasedAt)} ago`;
-  p.innerHTML = `<b>${w.name}</b><small>${who} · ${mood}</small><div class="nets">${[1, 2, 3].map(k =>
+  p.innerHTML = `<b>${turtleThumb(t, 44)}${esc(w.name)}</b><small>${who} · ${mood}</small><div class="nets">${[1, 2, 3].map(k =>
     `<button data-k="${k}" ${wildNets[k - 1] ? '' : 'disabled'}>${netSvg(k)} ${NETS[k].name} ×${wildNets[k - 1]}<br>${Math.round(catchOddsFor(w, k) * 100)}%</button>`).join('')}</div>`;
 }
 document.getElementById('wild-panel').addEventListener('click', e => {
