@@ -403,7 +403,7 @@ function drawYard(v) {
 // v3 keeps several yards. The yard on screen lives in the usual globals; the others are stored packed.
 // Older saves (v2, v1) are read once and become "My Yard"; the v2 save is left untouched as a backup.
 const SAVE3 = 'turtle-save-v3', SAVE = 'turtle-save-v2', OLD_SAVE = 'turtle-save-v1';
-const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'chDay'];
+const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph'];
 let yards = [null], yardIdx = 0, yardName = 'My Yard';
 const packTurtle = t => Object.fromEntries(KEEP.map(k => [k, t[k]]));
 let wildPool = [], wildNets = [0, 0, 0], strayDone = -1; // released + native wild turtles (shared across yards), nets owned per tier
@@ -4903,10 +4903,10 @@ netStart(); // only connects if you already have friends (so they can see you're
 // A turtle's skill comes from its traits, size and weight; its form (sleepiness, health, hunger, thirst, mood) scales that.
 // The match is simulated from a shared seed, so both games in a friend match see the same result and each updates only its own turtle.
 const GAMES = {
-  race: { icon: '🏁', name: 'Race', edge: 'speed', tire: 16, hurt: 3, dirt: 0 },
-  tug: { icon: '🪢', name: 'Tug of war', edge: 'size and grit', tire: 20, hurt: 6, dirt: 8 },
-  sumo: { icon: '🤼', name: 'Sumo', edge: 'size and weight', tire: 18, hurt: 8, dirt: 6 },
-  soccer: { icon: '⚽', name: 'Soccer', edge: 'speed and playfulness', tire: 22, hurt: 4, dirt: 10 },
+  race: { icon: '🏁', name: 'Race', edge: 'speed', tire: 22, hurt: 3, dirt: 0 },
+  tug: { icon: '🪢', name: 'Tug of war', edge: 'size and grit', tire: 26, hurt: 6, dirt: 8 },
+  sumo: { icon: '🤼', name: 'Sumo', edge: 'size and weight', tire: 24, hurt: 8, dirt: 6 },
+  soccer: { icon: '⚽', name: 'Soccer', edge: 'speed and playfulness', tire: 28, hurt: 4, dirt: 10 },
 };
 const PRIZE = { wild: 15, own: 8, friend: 30 }, TICK = 15; // stars for a win (scaled by how strong the other turtle was); sim steps per second
 const n01 = (v, d = 0.5) => clamp(Number.isFinite(+v) ? +v : d, 0, 1);
@@ -4928,8 +4928,8 @@ const powerOf = (p, g) => skillOf(p, g) * formOf(p);
 const ratingOf = (p, g) => Math.round(powerOf(p, g) * 100);
 const formTags = p => [[stOf(p, 'energy', 85) < 40, '💤 sleepy'], [stOf(p, 'health', 100) < 60, '🤒 unwell'], [stOf(p, 'hunger', 80) < 30, '🥬 hungry'],
   [stOf(p, 'thirst', 80) < 30, '💧 thirsty'], [stOf(p, 'happy', 70) < 30, '😢 sad']].filter(x => x[0]).map(x => x[1]);
-const today = () => new Date().toDateString(), playedToday = p => p.chDay === today(); // one challenge a day per turtle
-const cantPlay = p => (playedToday(p) ? '✅ played today' : stOf(p, 'health', 100) < SICK ? '🤒 too sick' : stOf(p, 'energy', 85) < 12 ? '💤 too sleepy' : '');
+const NAP_BELOW = 30; // a few matches wear a turtle out: it has to sleep before playing again
+const cantPlay = p => (stOf(p, 'health', 100) < SICK ? '🤒 too sick' : stOf(p, 'energy', 85) < NAP_BELOW ? '💤 needs a nap' : '');
 const snap = t => JSON.parse(JSON.stringify(cleanTurtle(packTurtle(t)))); // a frozen copy: what both games simulate with
 
 function simMatch(g, pa, pb, seed) { // -> { f: frames, win: 0 | 1 }
@@ -4993,7 +4993,7 @@ function renderChallenge() {
   }
   const g = ch.g, G = GAMES[g], me = ch.me && turtles.includes(ch.me) ? ch.me : (ch.me = myTurtles()[0]);
   h2.textContent = '🏆 Challenges';
-  sub.textContent = `${G.name} is all about ${G.edge}. Each turtle gets one challenge a day. Sleepy, hungry or unwell turtles do worse, and losers come home worn out.`;
+  sub.textContent = `${G.name} is all about ${G.edge}. Every match tires a turtle out, and after a few it needs a nap. Sleepy, hungry or unwell turtles do worse, and losers come home worn out.`;
   if (ch.out) { chSetup.innerHTML = `<div class="wait">📨 Waiting for ${esc(friendName(ch.out.to))} to pick a turtle…</div><button class="act cancel">Cancel challenge</button>`; return; }
   const ready = !cantPlay(me), others = myTurtles().filter(t => t !== me);
   const opp = (act, id, label, small, prize, ok = true) => `<div class="opp"><span>${label}<small>${small}</small></span><button class="act go" data-act="${act}" data-id="${esc(id)}" ${ok && ready ? '' : 'disabled'}>${prize}</button></div>`;
@@ -5062,9 +5062,10 @@ function acceptChallenge(t) {
 function playMatch(m) {
   m.P = m.sides.map(p => powerOf(p, m.g));
   m.res = simMatch(m.g, m.P[0], m.P[1], m.seed);
-  m.dur = (m.g === 'soccer' ? m.res.f.length * 1.4 : (m.res.f.length - 1) / TICK) + 0.8;
+  m.dur = m.g === 'soccer' ? Infinity : (m.res.f.length - 1) / TICK + 0.8; // soccer ends when its last round does (turtles walk at their own pace)
+  m.soc = { i: 0, ph: 'set', t: 0 };
   m.t = 0; m.last = performance.now(); m.cap = '';
-  m.sides.forEach((p, i) => { if (m.mine[i]) { const f = findMine(p); if (f) { f.t.chDay = today(); if (f.live) wakeUp(f.t); } } }); // uses up today's challenge (even if closed early); nobody plays asleep
+  m.sides.forEach((p, i) => { if (m.mine[i]) { const f = findMine(p); if (f?.live) wakeUp(f.t); } }); // nobody plays asleep
   m.ts = m.sides.map((p, i) => { const t = makeTurtle({ ...p, gut: [], x: i ? 380 : 220, y: m.g === 'race' ? (i ? 200 : 100) : 150, a: m.g === 'tug' ? (i ? 0 : Math.PI) : i && m.g !== 'race' ? Math.PI : 0 }); t.rest = null; use(t); resetFeet(); return t; }); // each faces its starting direction
   use(sel); m.ball = { x: 300, y: 150 };
   ch.m = m; chEl.hidden = false; chSetup.hidden = true; chArena.hidden = false; chArena.querySelector('.again').hidden = true;
@@ -5073,6 +5074,13 @@ function playMatch(m) {
   const d = Math.min(devicePixelRatio || 1, 2); acv.width = acv.clientWidth * d; acv.height = acv.clientWidth / 2 * d;
   snd.play('click');
   m.raf = requestAnimationFrame(now => arenaFrame(m, now));
+}
+function walkPace(t) { // the same walking speed a turtle has in the yard (see think)
+  let v = 48 * (0.55 + 0.45 * t.S / 34) * lerp(0.7, 1.35, n01(t.traits?.speed));
+  if (t.st.energy < 30) v *= lerp(0.55, 1, t.st.energy / 30);
+  if (t.chub > MOOD.chubby) v *= lerp(1, 0.7, (t.chub - MOOD.chubby) / (1 - MOOD.chubby));
+  if (t.st.health < SICK) v *= 0.5;
+  return v;
 }
 function poseTo(t, x, y, a, dt, minV = 0) { t.v = Math.max(minV, dt > 0 ? Math.hypot(x - t.x, y - t.y) / dt : 0); t.x = x; t.y = y; t.a += angDiff(t.a, a) * Math.min(1, dt * 8); }
 function arenaFrame(m, now) {
@@ -5094,14 +5102,33 @@ function arenaFrame(m, now) {
     c.strokeStyle = '#ffffffb0'; c.lineWidth = 3; c.strokeRect(20, 20, 560, 260);
     c.beginPath(); c.moveTo(300, 20); c.lineTo(300, 280); c.stroke(); c.beginPath(); c.arc(300, 150, 40, 0, 7); c.stroke();
     c.strokeStyle = '#fff'; c.lineWidth = 4; c.strokeRect(2, 105, 18, 90); c.strokeRect(580, 105, 18, 90);
-    const ri = Math.min(Math.floor(m.t / 1.4), f.length - 1), R = f[ri], u = clamp((m.t - ri * 1.4) / 1.4, 0, 1), kk = ease(clamp(u / 0.7, 0, 1)), dir = R.att ? -1 : 1;
-    const endX = R.goal ? (R.att ? 10 : 590) : (R.att ? 110 : 490);
-    m.ball = { x: lerp(300, endX, kk), y: lerp(150, R.y, kk) };
-    const chase = (t, tx, ty) => poseTo(t, lerp(t.x, tx, Math.min(1, dt * 4)), lerp(t.y, ty, Math.min(1, dt * 4)), Math.atan2(m.ball.y - t.y, m.ball.x - t.x), dt, 6);
-    const att = R.att ? B : A, def = R.att ? A : B;
-    chase(att, m.ball.x - dir * (att.S + 10), m.ball.y); chase(def, m.ball.x + dir * (def.S + 28), m.ball.y + 14);
-    const sc = u > 0.7 ? R.sc : ri ? f[ri - 1].sc : [0, 0];
-    cap = `${A.name} ${sc[0]} – ${sc[1]} ${B.name}${u > 0.7 ? (R.goal ? ' · GOAL! ⚽' : ' · Saved!') : ''}`;
+    // each round: line up at the ball, the attacker dribbles to the shot spot at its own walking pace, kicks, then a short pause
+    const s = m.soc, R = f[s.i], dir = R.att ? -1 : 1, att = R.att ? B : A, def = R.att ? A : B;
+    s.t += dt;
+    const walk = (t, tx, ty, face) => { // at most this turtle's normal walking speed
+      const d = Math.hypot(tx - t.x, ty - t.y), step = Math.min(d, walkPace(t) * dt), k = d ? step / d : 0;
+      poseTo(t, t.x + (tx - t.x) * k, t.y + (ty - t.y) * k, d > 2 ? Math.atan2(ty - t.y, tx - t.x) : face, dt);
+      return d - step;
+    };
+    const faceBall = t => Math.atan2(m.ball.y - t.y, m.ball.x - t.x);
+    if (s.ph === 'set') {
+      m.ball = { x: 300, y: 150 };
+      const left = walk(att, 300 - dir * (att.S + 8), 150, faceBall(att));
+      walk(def, 300 + dir * (def.S + 40), 160, faceBall(def));
+      if (left < 3 || s.t > 6) { s.ph = 'drib'; s.t = 0; }
+    } else if (s.ph === 'drib') {
+      const left = walk(att, 300 + dir * 170 - dir * (att.S + 8), R.y, dir > 0 ? 0 : Math.PI);
+      m.ball = { x: att.x + Math.cos(att.a) * (att.S + 8), y: att.y + Math.sin(att.a) * (att.S + 8) };
+      walk(def, m.ball.x + dir * (def.S + 26), m.ball.y + 10, faceBall(def));
+      if (left < 3) { s.ph = 'kick'; s.t = 0; s.from = { ...m.ball }; s.to = R.goal ? { x: R.att ? 10 : 590, y: clamp(R.y, 120, 180) } : { x: def.x - dir * (def.S + 8), y: def.y }; }
+    } else {
+      const k = ease(clamp(s.t / 0.6, 0, 1)); // the kick is the only thing faster than a turtle
+      m.ball = { x: lerp(s.from.x, s.to.x, k), y: lerp(s.from.y, s.to.y, k) };
+      walk(att, att.x, att.y, faceBall(att)); walk(def, def.x, def.y, faceBall(def));
+      if (s.t > 1.6) { if (s.i + 1 < f.length) { s.i++; s.ph = 'set'; s.t = 0; } else m.dur = m.t; }
+    }
+    const done = s.ph === 'kick' && s.t > 0.6, sc = done ? R.sc : s.i ? f[s.i - 1].sc : [0, 0];
+    cap = `${A.name} ${sc[0]} – ${sc[1]} ${B.name}${done ? (R.goal ? ' · GOAL! ⚽' : ' · Saved!') : ''}`;
   } else {
     const x = lerp(at(i0), at(i0 + 1), fi - i0);
     if (m.g === 'sumo') {
