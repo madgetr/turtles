@@ -1417,6 +1417,28 @@
       font-size: 13px;
     }
 
+    #challenge .setup { display: grid; gap: 8px; }
+    #challenge .setup > b { font-size: 14px; margin-top: 2px; }
+    #challenge .games { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    #challenge .games button, #challenge .tt {
+      border: 2px solid transparent; border-radius: 12px; padding: 8px 4px; background: #f1ead3; color: #2c3320; font: inherit; font-size: 22px;
+    }
+    #challenge .games small, #challenge .tt small { display: block; font-size: 11px; color: #6b6a55; }
+    #challenge .games button.on, #challenge .tt.on { border-color: #8fd16a; background: #e4f3d6; }
+    #challenge .tts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+    #challenge .tt { font-size: 14px; padding: 8px; text-align: left; }
+    #challenge .tt b { overflow-wrap: anywhere; }
+    #challenge button:disabled { opacity: .45; }
+    #challenge .opp { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; background: #f1ead3; border-radius: 14px; padding: 8px 10px; font-weight: 700; }
+    #challenge .opp small { display: block; font-weight: 400; color: #6b6a55; font-size: 12px; }
+    #challenge button.act { border: 0; border-radius: 12px; padding: 10px; font-size: 14px; font-weight: 700; background: #e9e1c8; color: #2c3320; white-space: nowrap; }
+    #challenge button.go { background: #8fd16a; }
+    #challenge .wait { text-align: center; padding: 12px; }
+    #challenge .arena { display: grid; gap: 8px; }
+    #challenge .arena[hidden], #challenge .setup[hidden] { display: none; }
+    #challenge canvas { position: static; width: 100%; height: auto; aspect-ratio: 2 / 1; border-radius: 14px; display: block; }
+    #challenge .cap { text-align: center; font-size: 14px; line-height: 1.5; min-height: 1.5em; }
+
     #ask {
       position: fixed;
       inset: 0;
@@ -1551,6 +1573,7 @@ body.visiting #paintbar {
     <button id="jobs-btn" type="button">📋 Today's jobs <span class="badge" data-for="jobs"></span></button>
     <button id="yards-btn" type="button">🏡 Yards</button>
     <button id="friends-btn" type="button">👫 Friends</button>
+    <button id="challenge-btn" type="button">🏆 Challenges</button>
     <button id="snd-btn" type="button">🔊 Sound</button>
   </div>
 </div>
@@ -1598,6 +1621,17 @@ body.visiting #paintbar {
             autocomplete="off"><button class="act go knock">👀 Visit</button></div>
       </div>
       <div class="list"></div>
+      <button class="close">Close</button>
+    </div>
+  </div>
+  <div id="challenge" class="sheet" hidden>
+    <div class="card">
+      <h2></h2>
+      <div class="sub"></div>
+      <div class="setup"></div>
+      <div class="arena" hidden><canvas></canvas>
+        <div class="cap"></div><button class="act go again" hidden>🏆 Another challenge</button>
+      </div>
       <button class="close">Close</button>
     </div>
   </div>
@@ -1664,6 +1698,7 @@ body.visiting #paintbar {
       <button id="m-vet" hidden>💊 Use vet kit</button>
       <button id="m-move">🚚 Move to another yard</button>
       <button id="m-gift" hidden>🎁 Give to a friend</button>
+      <button id="m-challenge">🏆 Challenge</button>
       <button id="m-release">🌿 Release to the wild</button>
       <button id="m-close" class="ghost">Cancel</button>
     </div>

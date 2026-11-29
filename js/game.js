@@ -3760,9 +3760,10 @@ stageEl.addEventListener('click', () => {
   document.getElementById('m-move').hidden = yards.length < 2;
   const gb = document.getElementById('m-gift');
   gb.hidden = !RELAY_URL || !friends.length; gb.disabled = turtles.length < 2;
+  document.getElementById('m-challenge').hidden = !!visit;
   const vb = document.getElementById('m-vet');
   vb.hidden = !up.vet; vb.textContent = `💊 Use vet kit (${up.vet} left)`;
-  if (sel.guest) for (const id of ['m-rename', 'm-vet', 'm-move', 'm-gift', 'm-release']) document.getElementById(id).hidden = true; // a friend's turtle: look only
+  if (sel.guest) for (const id of ['m-rename', 'm-vet', 'm-move', 'm-gift', 'm-challenge', 'm-release']) document.getElementById(id).hidden = true; // a friend's turtle: look only
   document.getElementById('m-rename').hidden = !!sel.guest; document.getElementById('m-release').hidden = !!sel.guest;
   document.getElementById('m-close').textContent = sel.guest ? 'Close' : 'Cancel';
   menu.hidden = false;
@@ -4044,7 +4045,10 @@ function netOn(m) {
     case 'answer': onAnswer(m.from, m.yes); break;
     case 'left': onLeft(m.from); break;
     case 'relay': if (m.data && typeof m.data === 'object') onRelay(m.from, m.data); break;
-    case 'relay-fail': if (net.gift?.to === m.to) { net.gift = null; say(`${friendName(m.to)} isn't online right now`, 3000); } break;
+    case 'relay-fail':
+      if (net.gift?.to === m.to) { net.gift = null; say(`${friendName(m.to)} isn't online right now`, 3000); }
+      if (ch.out?.to === m.to) { ch.out = null; renderChallenge(); say(`${friendName(m.to)} isn't online right now`, 3000); }
+      break;
     case 'mail': onMail(m.items); break;
     case 'invite': shareInvite(m.token); break;
     case 'redeemed': {
@@ -4169,6 +4173,7 @@ function onRelay(from, d) {
   }
   if (d.k === 'gift') return onGiftOffer(from, d);
   if (d.k === 'gift-yes' || d.k === 'gift-no') return onGiftReply(from, d);
+  if (/^ch(-|$)/.test(d.k)) return onChallengeMsg(from, d);
 }
 function onBring(from, p) {
   const t = makeTurtle({ ...cleanTurtle(p), x: cam.x + rand(-40, 40), y: cam.y + rand(-40, 40), a: rand(-3, 3) });
@@ -4578,6 +4583,252 @@ friendsEl.addEventListener('click', e => { if (e.target === friendsEl) { friends
 document.getElementById('m-gift').onclick = () => { menu.hidden = true; if (turtles.length > 1) openFriends(sel); };
 if (!RELAY_URL) friendsBtn.hidden = true;
 netStart(); // only connects if you already have friends (so they can see you're online)
+
+// ---------- challenges: race, tug of war, sumo and soccer against a wild rival, your own turtles, or a friend's turtle ----------
+// A turtle's skill comes from its traits, size and weight; its form (sleepiness, health, hunger, thirst, mood) scales that.
+// The match is simulated from a shared seed, so both games in a friend match see the same result and each updates only its own turtle.
+const GAMES = {
+  race: { icon: '🏁', name: 'Race', edge: 'speed', tire: 16, hurt: 3, dirt: 0 },
+  tug: { icon: '🪢', name: 'Tug of war', edge: 'size and grit', tire: 20, hurt: 6, dirt: 8 },
+  sumo: { icon: '🤼', name: 'Sumo', edge: 'size and weight', tire: 18, hurt: 8, dirt: 6 },
+  soccer: { icon: '⚽', name: 'Soccer', edge: 'speed and playfulness', tire: 22, hurt: 4, dirt: 10 },
+};
+const PRIZE = { wild: 15, own: 8, friend: 30 }, TICK = 15; // stars for a win (scaled by how strong the other turtle was); sim steps per second
+const n01 = (v, d = 0.5) => clamp(Number.isFinite(+v) ? +v : d, 0, 1);
+const stOf = (p, k, d) => clamp(Number.isFinite(+p.st?.[k]) ? +p.st[k] : d, 0, 100);
+function skillOf(p, g) { // 0.4..1
+  const tr = p.traits || {}, sp = n01(tr.speed), pl = n01(tr.playful), grit = 1 - n01(tr.friendly), size = n01(p.growth, 0), heft = n01(p.chub, 0);
+  const mix = { race: 0.55 * sp + 0.15 * pl + 0.15 * (1 - heft) + 0.15 * size, tug: 0.5 * size + 0.25 * heft + 0.15 * grit + 0.1 * pl,
+    sumo: 0.4 * size + 0.35 * heft + 0.25 * grit, soccer: 0.35 * sp + 0.35 * pl + 0.2 * n01(tr.curious) + 0.1 * size }[g];
+  return 0.4 + 0.6 * mix;
+}
+function formOf(p) { // ~0.2..1.05: how fit they are right now
+  let f = lerp(0.45, 1, clamp(stOf(p, 'energy', 85) / 70, 0, 1)) * lerp(0.5, 1, stOf(p, 'health', 100) / 100) * lerp(0.85, 1.05, stOf(p, 'happy', 70) / 100);
+  if (stOf(p, 'hunger', 80) < 30) f *= 0.85;
+  if (stOf(p, 'thirst', 80) < 30) f *= 0.85;
+  if (stOf(p, 'warm', 90) < MOOD.cold) f *= 0.9;
+  return f;
+}
+const powerOf = (p, g) => skillOf(p, g) * formOf(p);
+const ratingOf = (p, g) => Math.round(powerOf(p, g) * 100);
+const formTags = p => [[stOf(p, 'energy', 85) < 40, '💤 sleepy'], [stOf(p, 'health', 100) < 60, '🤒 unwell'], [stOf(p, 'hunger', 80) < 30, '🥬 hungry'],
+  [stOf(p, 'thirst', 80) < 30, '💧 thirsty'], [stOf(p, 'happy', 70) < 30, '😢 sad']].filter(x => x[0]).map(x => x[1]);
+const cantPlay = p => (stOf(p, 'health', 100) < SICK ? '🤒 too sick' : stOf(p, 'energy', 85) < 12 ? '💤 too sleepy' : '');
+const snap = t => JSON.parse(JSON.stringify(cleanTurtle(packTurtle(t)))); // a frozen copy: what both games simulate with
+
+function simMatch(g, pa, pb, seed) { // -> { f: frames, win: 0 | 1 }
+  const r = seeded(seed), ea = pa * (0.7 + 0.6 * r()), eb = pb * (0.7 + 0.6 * r()), u = () => 0.3 + 1.4 * r(), f = []; // ea/eb: power x the day's luck
+  if (g === 'race') {
+    let a = 0, b = 0; f.push([0, 0]);
+    while (a < 1 && b < 1 && f.length < 300) { a += 0.02 * ea * u(); b += 0.02 * eb * u(); f.push([Math.min(a, 1), Math.min(b, 1)]); }
+    return { f, win: a === b ? +(eb > ea) : +(b > a) };
+  }
+  if (g === 'soccer') { // rounds: one side attacks and maybe scores; first to 3, golden goal after 6 rounds
+    const share = ea * ea / (ea * ea + eb * eb), sc = [0, 0];
+    while (Math.max(...sc) < 3 && (f.length < 6 || sc[0] === sc[1])) {
+      const att = +(r() >= share), goal = f.length >= 6 || r() > 0.3, y = 110 + 80 * r();
+      if (goal) sc[att]++;
+      f.push({ att, goal, y, sc: [...sc] });
+    }
+    return { f, win: +(sc[1] > sc[0]) };
+  }
+  let x = 0; f.push(0); // tug & sumo: a push-o-meter, -1..1 (positive = the first turtle is winning)
+  while (Math.abs(x) < 1 && f.length < 7 * TICK) { x += 0.1 * (ea * u() - eb * u()); f.push(clamp(x, -1, 1)); }
+  return { f, win: x === 0 ? +(eb > ea) : +(x < 0) };
+}
+function applyResult(s, g, won) { // the turtle's own stats after the match; returns what the loser lost
+  const G = GAMES[g], add = (k, d) => { s[k] = clamp((s[k] ?? 80) + d, 0, 100); };
+  add('energy', -G.tire - (won ? 0 : 5)); add('hunger', -8); add('thirst', -10); add('social', 10); add('happy', won ? 15 : -12);
+  if (won) return '';
+  const h = s.health; s.health = Math.max(Math.min(h, 30), h - G.hurt); add('clean', -G.dirt); // a match never makes anyone dangerously sick
+  return `−12 💚 · −${Math.round(h - s.health)} ❤️${G.dirt ? ` · −${G.dirt} 🧼` : ''} · worn out`;
+}
+function findMine(key) { // { t, live } for your turtle, wherever it is now
+  for (let j = 0; j < yards.length; j++) { const r = yardTurtles(j), t = r.list.find(x => sameTurtle(x, key)); if (t) return { t, live: r.live }; }
+  return null;
+}
+const rival = me => ({ name: randomName(), growth: clamp(n01(me.growth, 0) + rand(-0.25, 0.25), 0.05, 1), chub: rand(0, 0.5), traits: randomTraits(), tint: randomTint(), morph: {},
+  st: { energy: rand(45, 95), health: rand(70, 100), hunger: rand(40, 100), thirst: rand(40, 100), happy: rand(40, 100) } });
+
+// ----- the sheet -----
+const chEl = document.getElementById('challenge'), chSetup = chEl.querySelector('.setup'), chArena = chEl.querySelector('.arena');
+const acv = chArena.querySelector('canvas'), actx = acv.getContext('2d'), chCap = chArena.querySelector('.cap');
+const ch = { g: 'race', me: null, m: null, out: null, inc: null }; // me = your turtle; m = match on screen; out = sent to a friend; inc = a friend's challenge you're answering
+const myTurtles = () => turtles.filter(own);
+function openChallenge(t = sel) {
+  if (visit) return say('🏆 Challenges wait until you are home', 2500);
+  ch.me = own(t) ? t : myTurtles()[0];
+  chEl.hidden = false; netStart(); renderChallenge();
+}
+const turtleBtn = (t, g, on, act) => {
+  const no = cantPlay(t), tags = formTags(t);
+  return `<button class="tt ${on ? 'on' : ''}" data-act="${act}" data-i="${turtles.indexOf(t)}" ${no ? 'disabled' : ''}><b>${esc(t.name)}</b><small>💪 ${ratingOf(t, g)}${no ? ` · ${no}` : tags.length ? ` · ${tags.join(' ')}` : ''}</small></button>`;
+};
+function renderChallenge() {
+  if (chEl.hidden || ch.m) return;
+  chSetup.hidden = false; chArena.hidden = true;
+  const h2 = chEl.querySelector('h2'), sub = chEl.querySelector('.sub');
+  if (ch.inc) { // a friend challenged you: pick who plays
+    const { from, g, p } = ch.inc, G = GAMES[g];
+    h2.textContent = `${G.icon} ${friendName(from)} wants a ${G.name.toLowerCase()}!`;
+    sub.textContent = `Their ${p.name} (💪 ${ratingOf(p, g)}) is ready. Pick your turtle: ${G.name.toLowerCase()} is all about ${G.edge}.`;
+    chSetup.innerHTML = `<div class="tts">${myTurtles().map(t => turtleBtn(t, g, false, 'accept')).join('')}</div><button class="act decline">No thanks</button>`;
+    return;
+  }
+  const g = ch.g, G = GAMES[g], me = ch.me && turtles.includes(ch.me) ? ch.me : (ch.me = myTurtles()[0]);
+  h2.textContent = '🏆 Challenges';
+  sub.textContent = `${G.name} is all about ${G.edge}. Sleepy, hungry or unwell turtles do worse, and losers come home worn out.`;
+  if (ch.out) { chSetup.innerHTML = `<div class="wait">📨 Waiting for ${esc(friendName(ch.out.to))} to pick a turtle…</div><button class="act cancel">Cancel challenge</button>`; return; }
+  const ready = !cantPlay(me), others = myTurtles().filter(t => t !== me);
+  const opp = (act, id, label, small, prize, ok = true) => `<div class="opp"><span>${label}<small>${small}</small></span><button class="act go" data-act="${act}" data-id="${esc(id)}" ${ok && ready ? '' : 'disabled'}>${prize}</button></div>`;
+  chSetup.innerHTML = `<div class="games">${Object.entries(GAMES).map(([k, x]) => `<button data-act="game" data-g="${k}" class="${k === g ? 'on' : ''}">${x.icon}<small>${x.name}</small></button>`).join('')}</div>`
+    + `<b>Your turtle</b><div class="tts">${myTurtles().map(t => turtleBtn(t, g, t === me, 'me')).join('')}</div><b>Take on</b>`
+    + opp('wild', '', '🌿 A wild rival', 'A turtle about your size', `⭐ ~${PRIZE.wild}`)
+    + others.map(t => { const no = cantPlay(t); return opp('own', turtles.indexOf(t), `🐢 ${esc(t.name)}`, no || `Practice · 💪 ${ratingOf(t, g)}`, `⭐ ~${PRIZE.own}`, !no); }).join('')
+    + (RELAY_URL ? friends.map(f => { const on = net.online.has(f.id); return opp('friend', f.id, `👫 ${esc(f.name)}`, on ? 'Online: they pick a turtle' : 'Not online', `📨 ⭐ ~${PRIZE.friend}`, on && net.up); }).join('') : '');
+}
+chSetup.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  const act = b.dataset.act, t = turtles[+b.dataset.i];
+  if (b.classList.contains('decline')) { relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; chEl.hidden = true; return; }
+  if (b.classList.contains('cancel')) { relay(ch.out.to, { k: 'ch-off', id: ch.out.id }); ch.out = null; return renderChallenge(); }
+  if (act === 'game') { ch.g = b.dataset.g; return renderChallenge(); }
+  if (act === 'me') { ch.me = t; return renderChallenge(); }
+  if (act === 'accept') return t && acceptChallenge(t);
+  const me = ch.me;
+  if (act === 'wild') return playMatch({ g: ch.g, kind: 'wild', sides: [snap(me), rival(me)], mine: [true, false], seed: Math.random() });
+  if (act === 'own') { const o = turtles[+b.dataset.id]; return o && playMatch({ g: ch.g, kind: 'own', sides: [snap(me), snap(o)], mine: [true, true], seed: Math.random() }); }
+  if (act === 'friend') sendChallenge(b.dataset.id);
+});
+chEl.querySelector('.close').onclick = () => closeChallenge();
+chEl.addEventListener('click', e => { if (e.target === chEl) closeChallenge(); });
+function closeChallenge() {
+  if (ch.inc) { relay(ch.inc.from, { k: 'ch-no', id: ch.inc.id }); ch.inc = null; }
+  chEl.hidden = true;
+  if (ch.m) { finishMatch(ch.m); ch.m = null; } // closing early still counts: the result is applied, just not shown
+}
+chArena.querySelector('.again').onclick = () => { ch.m = null; renderChallenge(); };
+document.getElementById('m-challenge').onclick = () => { menu.hidden = true; openChallenge(sel); };
+document.getElementById('challenge-btn').onclick = () => openChallenge(isPicked() ? sel : myTurtles()[0]);
+
+// ----- friend challenges: offer -> they pick a turtle and roll the seed -> both games play the same match -----
+function sendChallenge(to) {
+  const me = ch.me; if (!me) return;
+  const id = Math.random().toString(36).slice(2), p = snap(me);
+  if (!relay(to, { k: 'ch', id, g: ch.g, turtle: p })) return say('📶 Not connected yet. Try again in a moment', 2500);
+  ch.out = { to, id, g: ch.g, p };
+  setTimeout(() => { if (ch.out?.id === id) { ch.out = null; renderChallenge(); say(`${friendName(to)} didn't answer the challenge`, 3000); } }, 120e3);
+  renderChallenge();
+}
+function onChallengeMsg(from, d) {
+  if (d.k === 'ch') {
+    if (!GAMES[d.g] || !d.turtle || typeof d.turtle !== 'object' || typeof d.id !== 'string') return;
+    if (visit || ch.m || ch.inc || ch.out || wild.open) return relay(from, { k: 'ch-no', id: d.id, busy: true });
+    const p = cleanTurtle(d.turtle), G = GAMES[d.g];
+    askNet(`${G.icon} ${friendName(from)} challenges you!`, `${p.name} wants a ${G.name.toLowerCase()} against one of your turtles. The winner gets ⭐ stars!`, 'Pick a turtle', 'No thanks',
+      () => { ch.inc = { from, id: d.id, g: d.g, p }; openChallenge(); }, () => relay(from, { k: 'ch-no', id: d.id }));
+  } else if (d.k === 'ch-off') {
+    if (ch.inc?.id === d.id) { ch.inc = null; chEl.hidden = true; say(`${friendName(from)} called off the challenge`, 2500); }
+  } else if (ch.out?.to === from && ch.out.id === d.id) {
+    const o = ch.out; ch.out = null;
+    if (d.k === 'ch-no') { renderChallenge(); return say(d.busy ? `${friendName(from)} is busy right now` : `${friendName(from)} said no thanks`, 3000); }
+    if (d.k === 'ch-yes' && d.turtle && typeof d.turtle === 'object' && Number.isFinite(d.seed)) playMatch({ g: o.g, kind: 'friend', sides: [o.p, cleanTurtle(d.turtle)], mine: [true, false], seed: d.seed });
+  }
+}
+function acceptChallenge(t) {
+  const { from, id, g, p } = ch.inc, mine = snap(t), seed = Math.random();
+  if (!relay(from, { k: 'ch-yes', id, turtle: mine, seed })) return say(`📶 Couldn't reach ${friendName(from)}. Try again?`, 3000);
+  ch.inc = null;
+  playMatch({ g, kind: 'friend', sides: [p, mine], mine: [false, true], seed }); // the challenger is always side 0, so both games simulate the same thing
+}
+
+// ----- playing it out -----
+function playMatch(m) {
+  m.P = m.sides.map(p => powerOf(p, m.g));
+  m.res = simMatch(m.g, m.P[0], m.P[1], m.seed);
+  m.dur = (m.g === 'soccer' ? m.res.f.length * 1.4 : (m.res.f.length - 1) / TICK) + 0.8;
+  m.t = 0; m.last = performance.now(); m.cap = '';
+  m.sides.forEach((p, i) => { if (m.mine[i]) { const f = findMine(p); if (f?.live) wakeUp(f.t); } }); // nobody plays asleep
+  m.ts = m.sides.map((p, i) => { const t = makeTurtle({ ...p, gut: [], x: i ? 380 : 220, y: m.g === 'race' ? (i ? 200 : 100) : 150, a: m.g === 'tug' ? (i ? 0 : Math.PI) : i && m.g !== 'race' ? Math.PI : 0 }); t.rest = null; use(t); resetFeet(); return t; }); // each faces its starting direction
+  use(sel); m.ball = { x: 300, y: 150 };
+  ch.m = m; chEl.hidden = false; chSetup.hidden = true; chArena.hidden = false; chArena.querySelector('.again').hidden = true;
+  chEl.querySelector('h2').textContent = `${GAMES[m.g].icon} ${m.ts[0].name} vs ${m.ts[1].name}`;
+  chEl.querySelector('.sub').textContent = `💪 ${Math.round(m.P[0] * 100)} vs 💪 ${Math.round(m.P[1] * 100)}`;
+  const d = Math.min(devicePixelRatio || 1, 2); acv.width = acv.clientWidth * d; acv.height = acv.clientWidth / 2 * d;
+  snd.play('click');
+  m.raf = requestAnimationFrame(now => arenaFrame(m, now));
+}
+function poseTo(t, x, y, a, dt, minV = 0) { t.v = Math.max(minV, dt > 0 ? Math.hypot(x - t.x, y - t.y) / dt : 0); t.x = x; t.y = y; t.a += angDiff(t.a, a) * Math.min(1, dt * 8); }
+function arenaFrame(m, now) {
+  if (ch.m !== m || m.done) return;
+  if (chEl.hidden) return finishMatch(m);
+  const dt = clamp((now - m.last) / 1000, 0, 0.05); m.last = now; m.t += dt;
+  const c = actx, k = acv.width / 600, [A, B] = m.ts, f = m.res.f, time = now / 1000;
+  c.setTransform(k, 0, 0, k, 0, 0); c.fillStyle = '#7fb450'; c.fillRect(0, 0, 600, 300);
+  const fi = Math.min(m.t * TICK, f.length - 1), i0 = Math.floor(fi), at = j => f[Math.min(j, f.length - 1)];
+  let cap;
+  if (m.g === 'race') {
+    c.fillStyle = '#d9c38f'; c.fillRect(0, 60, 600, 80); c.fillRect(0, 160, 600, 80);
+    c.fillStyle = '#fff'; c.fillRect(64, 60, 4, 180);
+    for (let y = 60; y < 240; y += 10) for (let x = 0; x < 2; x++) { c.fillStyle = (y / 10 + x) % 2 ? '#222' : '#fff'; c.fillRect(540 + x * 6, y, 6, 10); }
+    const p = [0, 1].map(s => lerp(at(i0)[s], at(i0 + 1)[s], fi - i0));
+    poseTo(A, 70 + 470 * p[0], 100, 0, dt, 8); poseTo(B, 70 + 470 * p[1], 200, 0, dt, 8);
+    cap = p[0] === p[1] ? "And they're off!" : `${(p[0] > p[1] ? A : B).name} is in front!`;
+  } else if (m.g === 'soccer') {
+    c.strokeStyle = '#ffffffb0'; c.lineWidth = 3; c.strokeRect(20, 20, 560, 260);
+    c.beginPath(); c.moveTo(300, 20); c.lineTo(300, 280); c.stroke(); c.beginPath(); c.arc(300, 150, 40, 0, 7); c.stroke();
+    c.strokeStyle = '#fff'; c.lineWidth = 4; c.strokeRect(2, 105, 18, 90); c.strokeRect(580, 105, 18, 90);
+    const ri = Math.min(Math.floor(m.t / 1.4), f.length - 1), R = f[ri], u = clamp((m.t - ri * 1.4) / 1.4, 0, 1), kk = ease(clamp(u / 0.7, 0, 1)), dir = R.att ? -1 : 1;
+    const endX = R.goal ? (R.att ? 10 : 590) : (R.att ? 110 : 490);
+    m.ball = { x: lerp(300, endX, kk), y: lerp(150, R.y, kk) };
+    const chase = (t, tx, ty) => poseTo(t, lerp(t.x, tx, Math.min(1, dt * 4)), lerp(t.y, ty, Math.min(1, dt * 4)), Math.atan2(m.ball.y - t.y, m.ball.x - t.x), dt, 6);
+    const att = R.att ? B : A, def = R.att ? A : B;
+    chase(att, m.ball.x - dir * (att.S + 10), m.ball.y); chase(def, m.ball.x + dir * (def.S + 28), m.ball.y + 14);
+    const sc = u > 0.7 ? R.sc : ri ? f[ri - 1].sc : [0, 0];
+    cap = `${A.name} ${sc[0]} – ${sc[1]} ${B.name}${u > 0.7 ? (R.goal ? ' · GOAL! ⚽' : ' · Saved!') : ''}`;
+  } else {
+    const x = lerp(at(i0), at(i0 + 1), fi - i0);
+    if (m.g === 'sumo') {
+      c.fillStyle = '#e6d3a3'; c.beginPath(); c.arc(300, 150, 135, 0, 7); c.fill(); c.strokeStyle = '#a8865a'; c.lineWidth = 8; c.stroke();
+      const cx = 300 + x * 140, jig = Math.sin(time * 30) * 1.5;
+      poseTo(A, cx - A.S * 1.7 + jig, 150, 0, dt, 14); poseTo(B, cx + B.S * 1.7 + jig, 150, Math.PI, dt, 14);
+    } else {
+      c.strokeStyle = '#ffffff90'; c.lineWidth = 3; c.setLineDash([10, 8]); c.beginPath(); c.moveTo(300, 40); c.lineTo(300, 260); c.stroke(); c.setLineDash([]);
+      c.fillStyle = '#6b4a2e80'; c.beginPath(); c.ellipse(300, 150, 40, 90, 0, 0, 7); c.fill();
+      const cx = 300 - x * 120;
+      poseTo(A, cx - 50 - A.S * 1.2, 150, Math.PI, dt, 12); poseTo(B, cx + 50 + B.S * 1.2, 150, 0, dt, 12);
+      c.strokeStyle = '#b08a52'; c.lineWidth = 5; c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(B.x, B.y); c.stroke();
+      c.fillStyle = '#e04848'; c.fillRect(cx - 4, 140, 8, 20);
+    }
+    cap = Math.abs(x) < 0.08 ? 'Neck and neck!' : `${(x > 0 ? A : B).name} is winning!`;
+  }
+  for (const t of m.ts) { use(t); if (!m.posed) { t.a = Math.atan2(Math.sin(t.a), Math.cos(t.a)); resetFeet(); } updateFeet(dt); drawTurtle(time, c); }
+  m.posed = true; // feet planted where each turtle actually starts
+  use(sel);
+  if (m.g === 'soccer') { c.fillStyle = '#fff'; c.strokeStyle = '#333'; c.lineWidth = 2; c.beginPath(); c.arc(m.ball.x, m.ball.y, 8, 0, 7); c.fill(); c.stroke(); }
+  if (cap !== m.cap) chCap.textContent = m.cap = cap;
+  if (m.t >= m.dur) return finishMatch(m);
+  m.raf = requestAnimationFrame(n => arenaFrame(m, n));
+}
+function finishMatch(m) {
+  if (m.done) return;
+  m.done = true; cancelAnimationFrame(m.raf);
+  const w = m.res.win, G = GAMES[m.g], win = m.ts[w], lose = m.ts[1 - w], lines = [`<b>🏆 ${esc(win.name)} wins the ${G.name.toLowerCase()}!</b>`];
+  m.sides.forEach((p, i) => {
+    if (!m.mine[i]) return;
+    const f = findMine(p), won = w === i, lost = f ? applyResult(f.t.st, m.g, won) : '';
+    if (won) {
+      const prize = Math.round(PRIZE[m.kind] * clamp(m.P[1 - i] / m.P[i], 0.6, 1.8)), at = f?.live ? f.t : cam;
+      earn(prize, at.x, at.y - (at.S || 0) * 2); lines.push(`⭐ +${prize} stars for ${esc(p.name)}`);
+    } else if (f) lines.push(`😓 ${esc(p.name)}: ${lost}`);
+  });
+  const tags = formTags(m.sides[1 - w]);
+  lines.push(tags.length ? `${esc(lose.name)} was ${tags.join(', ')}. Rest and care help next time!` : `${esc(win.name)} had the edge in ${G.edge}.`);
+  save();
+  if (m.mine[w]) { snd.play('fanfare'); buzz([30, 60, 30]); } else snd.play('sad');
+  if (chEl.hidden) { ch.m = null; return say(`${G.icon} ${win.name} won the ${G.name.toLowerCase()}!`, 3000); }
+  chCap.innerHTML = lines.join('<br>'); chArena.querySelector('.again').hidden = false;
+}
 
 let last = performance.now();
 // Slow device? Draw fewer pixels. Every 2 seconds, if most frames missed ~40fps, step the canvas resolution down (never below 1×).
