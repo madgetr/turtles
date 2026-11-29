@@ -3,6 +3,9 @@ import * as snd from './sound.js';
 // play a sound for something happening at world point p (skipped when it's off screen)
 // ?lab = turtle builder debug page (js/lab.js): the game never starts and never saves
 const LAB = new URLSearchParams(location.search).has('lab');
+// ?trailer = sandbox for filming the trailer (js/trailer.js): starts empty, never saves, never goes online
+const TRAILER = !LAB && new URLSearchParams(location.search).has('trailer');
+let cleanView = false; // trailer: HUD and toolbar hidden, the yard fills the screen
 const sfx = (name, p) => { if (!p || inView(p, 80, viewRect())) snd.play(name); };
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -79,6 +82,33 @@ const AUTO = {
   lamp: { name: 'Heat lamp', icon: '🔆', cost: 80, desc: 'Turtles nearby stay full longer and grow faster. Glows at night.' },
   garden: { name: 'Veggie garden', icon: '🥬', cost: 70, desc: 'Grows lettuce in real time. Turtles help themselves.' },
 };
+// Furniture: dollhouse pieces for the yard, each in a choice of colours (🎨 while arranging). Drawn by drawFurn.
+// furn = which palette. nap = [rx, ry, oy] a soft spot turtles sleep on. visit = turtles drop by and lounge there:
+// at/sp = local spot and spread, face = heading while there, clean/cheer/warm = what it does for them. glow = a night light.
+const FURN_PAL = {
+  fab: ['#d9534f', '#e07b39', '#f2c14e', '#5aa95a', '#4fb3b3', '#4f7fd9', '#b07ad9', '#f29bb8', '#f4efe4', '#8a8f99', '#2f3640'],
+  wood: ['#a8794a', '#7a5530', '#d9b88a', '#5a3c26', '#f4efe4', '#7fa8c9', '#e8a0b4', '#9bc48a'],
+  brick: ['#b5654a', '#9a9a9a', '#e8e0d0', '#5a5a62', '#c9a27a'],
+};
+const FURN = {
+  ruground: { name: 'Round rug', icon: '🟠', cost: 25, furn: 'fab', hit: 46, under: true, desc: 'A cosy rug to tie the room together.' },
+  rugrect: { name: 'Striped rug', icon: '🟥', cost: 30, furn: 'fab', hit: 54, under: true, desc: 'A long woven rug with tassels.' },
+  cushion: { name: 'Floor cushion', icon: '🟪', cost: 20, furn: 'fab', hit: 26, nap: [20, 20, 0], visit: { w: 0.05, at: [0, 0], sp: [6, 6] }, desc: 'A squishy pouf for one turtle.' },
+  petbed: { name: 'Turtle bed', icon: '🛏️', cost: 60, furn: 'fab', hit: 42, nap: [34, 24, 0], desc: 'Sleepy turtles curl up in it and rest faster.' },
+  armchair: { name: 'Armchair', icon: '💺', cost: 50, furn: 'fab', hit: 32, nap: [12, 12, 5], visit: { w: 0.06, at: [0, 5], sp: [4, 4] }, desc: 'A comfy seat for one.' },
+  sofa: { name: 'Sofa', icon: '🛋️', cost: 90, furn: 'fab', hit: 54, nap: [36, 13, 5], visit: { w: 0.1, at: [0, 5], sp: [28, 4] }, desc: 'Room for the whole shell gang to lounge.' },
+  coffeetable: { name: 'Coffee table', icon: '☕', cost: 40, furn: 'wood', hit: 36, desc: 'With a cup of tea and a good book.' },
+  diningset: { name: 'Dining set', icon: '🍽️', cost: 110, furn: 'wood', hit: 54, desc: 'A round table laid for four.' },
+  bathtub: { name: 'Bubble bath', icon: '🛁', cost: 120, furn: 'fab', hit: 48, visit: { w: 0.07, at: [0, 0], sp: [22, 6], clean: 1 }, desc: 'With a rubber duck. Turtles hop in and come out squeaky clean.' },
+  plant: { name: 'Potted plant', icon: '🪴', cost: 30, furn: 'fab', tall: true, hit: 24, desc: 'A leafy houseplant in a painted pot.' },
+  floorlamp: { name: 'Floor lamp', icon: '💡', cost: 55, furn: 'fab', tall: true, hit: 24, light: true, glow: { oy: -40, r: 105, k: 0.9 }, desc: 'A reading lamp with a fabric shade.' },
+  dresser: { name: 'Dresser', icon: '🪞', cost: 60, furn: 'wood', tall: true, hit: 32, desc: 'Three drawers and a mirror on top.' },
+  bookshelf: { name: 'Bookshelf', icon: '📚', cost: 70, furn: 'wood', tall: true, hit: 30, desc: 'Packed with turtle classics.' },
+  clock: { name: 'Grandfather clock', icon: '🕰️', cost: 100, furn: 'wood', tall: true, hit: 24, desc: 'Ticks away and tells the real time.' },
+  tv: { name: 'TV', icon: '📺', cost: 130, furn: 'wood', tall: true, hit: 36, light: true, glow: { oy: -45, r: 70, k: 0.5 }, visit: { w: 0.12, at: [0, 70], sp: [30, 10], face: -Math.PI / 2, cheer: 1 }, desc: 'Turtle cartoons all day. Turtles sit and watch, and it cheers them up.' },
+  kitchen: { name: 'Little kitchen', icon: '🍳', cost: 150, furn: 'fab', tall: true, hit: 44, visit: { w: 0.05, at: [0, 50], sp: [30, 8], face: -Math.PI / 2 }, desc: 'Something tasty is always bubbling on the stove.' },
+  fireplace: { name: 'Fireplace', icon: '🔥', cost: 180, furn: 'brick', tall: true, hit: 42, light: true, warm: 95, glow: { oy: -20, r: 130, k: 1 }, visit: { w: 0.06, at: [0, 55], sp: [30, 10], face: -Math.PI / 2, warm: 1 }, desc: 'Crackles away. Turtles warm up in front of it on chilly nights.' },
+};
 const DECOS = {
   flowers: { name: 'Flower patch', icon: '🌷', cost: 10 },
   shell: { name: 'Seashell', icon: '🐚', cost: 8 },
@@ -105,6 +135,7 @@ const DECOS = {
   flag: { name: 'Pirate flag', icon: '🏴‍☠️', emoji: true, reward: true, tall: true },
   bbush: { name: 'Butterfly bush', icon: '🦋', cost: 60, step: 40, tall: true, wild: true, desc: 'Purple flowers that bring 3 more butterflies each.' },
   tree: { name: 'Shade tree', icon: '🌳', cost: 150, step: 75, canopy: true, desc: 'Turtles nap in its shade on sunny days. Every tree grows a little differently.' },
+  ...FURN,
 };
 // Each tree's size and look come from its seed: 85-130% of TREE_R, its own greens, some in blossom or fruit.
 function treeLook(o) {
@@ -120,6 +151,10 @@ function treeLook(o) {
   return (o.look = { R: R0, lean: (r() - 0.5) * R0 * 0.25, hue, sat, light, blobs, tufts, dots, dotCol: r() < 0.5 ? '#f4a6c4' : '#d8423a' });
 }
 const trees = () => objs.filter(o => o.kind === 'deco' && o.type === 'tree');
+// Things drawn from the side (standing up), not from above: turning them would tip them over, so they can't be rotated.
+const UPRIGHT = new Set(['mirror', 'feeder', 'birdfeeder', 'bughotel', 'lamp']), UPRIGHT_DECO = new Set(['flowers', 'mushrooms']);
+const standsUp = o => UPRIGHT.has(o.kind) || (o.kind === 'deco' && (UPRIGHT_DECO.has(o.type) || DECOS[o.type]?.tall || DECOS[o.type]?.emoji || DECOS[o.type]?.canopy));
+const unspin = o => { if (standsUp(o)) delete o.rot; return o; }; // drop rotations saved before this rule
 const MUD = { rx: 72, ry: 46 }, SLIDE = { len: 150, w: 46 }, SLOT = 44;
 let LAMP_R = 130;
 // Bigger versions of placed things, bought once the smaller one is in the yard. k scales its size.
@@ -242,6 +277,8 @@ function makeTurtle(o = {}) {
     ...o,
   };
   if (!t.name) t.name = randomName();
+  if (t.hat) { t.acc = { hat: t.hat, ...t.acc }; t.closet = [...(t.closet || []), t.hat]; delete t.hat; } // the first test build wore hats as t.hat
+  t.acc = { ...(t.acc || {}) }; t.closet = [...new Set(t.closet || [])]; // worn (slot -> item) and owned accessories
   if (!t.morph) t.morph = {}; // rare colours/features (only new hatchlings roll them: see rollMorph)
   if (!t.born) t.born = Date.now() - (t.growth || 0) * GROW_DAYS * 86400e3; // hatch time; older saves: guessed from how grown it is
   if (!t.tint) t.tint = o.hue ? { shell: clamp(o.hue * 0.5, -28, 28), skin: clamp(o.hue * 0.3, -18, 18), light: rand(-0.12, 0.12) } : randomTint();
@@ -277,6 +314,7 @@ function resize() {
   // the HUD grows with the phone's status bar / camera cutout, so measure it instead of guessing
   TOP = Math.round(document.getElementById('stage').getBoundingClientRect().bottom + 6);
   measureBottom();
+  if (cleanView) TOP = 0;
   makeSand();
   if (base) applyYard();
 }
@@ -304,6 +342,7 @@ const zMin = () => Math.min(W / YW, viewH() / YH);   // zoomed all the way out =
 const STD_BASE = { w: 375, h: 677 };
 const zMax = () => 2.5 * Math.max(1, Math.min(W / STD_BASE.w, viewH() / STD_BASE.h));
 function measureBottom() { // the visible yard ends at the toolbar, or at the paint palette while painting
+  if (cleanView) { BOTTOM = 0; return; }
   const el = painting ? paintbar : document.getElementById('tools');
   BOTTOM = Math.round(H - el.getBoundingClientRect().top + 6);
 }
@@ -403,7 +442,7 @@ function drawYard(v) {
 // v3 keeps several yards. The yard on screen lives in the usual globals; the others are stored packed.
 // Older saves (v2, v1) are read once and become "My Yard"; the v2 save is left untouched as a backup.
 const SAVE3 = 'turtle-save-v3', SAVE = 'turtle-save-v2', OLD_SAVE = 'turtle-save-v1';
-const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph'];
+const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'acc', 'closet'];
 let yards = [null], yardIdx = 0, yardName = 'My Yard';
 const packTurtle = t => Object.fromEntries(KEEP.map(k => [k, t[k]]));
 let wildPool = [], wildNets = [0, 0, 0], strayDone = -1; // released + native wild turtles (shared across yards), nets owned per tier
@@ -415,7 +454,7 @@ function packYard() {
     poops, level: bowl.level,
     foods: foods.map(({ x, y, type, bites, max, rot, fromFeeder, slot, t }) => ({ x, y, type, bites, max, rot, fromFeeder, slot, t })),
     up: Object.fromEntries(Object.entries(up).filter(([k]) => !SHARED_UP.includes(k))),
-    objs: objs.map(({ kind, type, seed, x, y, rot }) => ({ kind, type, seed, x, y, rot })), plots, ground,
+    objs: objs.map(({ kind, type, seed, x, y, rot, col }) => ({ kind, type, seed, x, y, rot, col })), plots, ground,
     bowlPos: { x: bowl.x, y: bowl.y }, cam: { x: cam.x, y: cam.y, z: cam.z },
   };
 }
@@ -426,7 +465,7 @@ function setYardState(y) { // put a packed yard into the globals (no layout yet:
   sel = turtles[y.sel] || turtles[0];
   const shared = Object.fromEntries(SHARED_UP.map(k => [k, up[k]]));
   up = { ...JSON.parse(JSON.stringify(UP0)), ...(y.up || {}), ...shared }; up.size = { ...(up.size || {}) };
-  objs = (y.objs || []).map(o => (o.kind === 'tree' ? { kind: 'deco', type: 'tree', seed: o.seed ?? Math.random(), x: o.x, y: o.y } : o));
+  objs = (y.objs || []).map(o => (o.kind === 'tree' ? { kind: 'deco', type: 'tree', seed: o.seed ?? Math.random(), x: o.x, y: o.y } : unspin(o)));
   plots = y.plots || [];
   if (!y.ground || y.ground !== ground) { ground = y.ground || {}; groundChanged(); } // same object = same tiles (visits resend the yard often)
   if (y.bowlPos) Object.assign(bowl, y.bowlPos); else if (base) { bowl.x = base.w - 60; bowl.y = 58; }
@@ -454,7 +493,7 @@ function rescaleToStandard() {
 }
 let loadingBackup = false;
 function save() {
-  if (LAB || loadingBackup) return; // a backup is being loaded: don't write the old game over it
+  if (LAB || TRAILER || loadingBackup) return; // a backup is being loaded: don't write the old game over it
   yards[yardIdx] = visit?.home || packYard(); // visiting a friend: your own yard waits in visit.home
   localStorage.setItem(SAVE3, JSON.stringify({
     v: 3, yards, active: yardIdx, base, t: Date.now(),
@@ -463,6 +502,7 @@ function save() {
 }
 // Loads the save. Returns { away (seconds), fresh, legacy (old screen coordinates), newStars }.
 function load() {
+  if (TRAILER) { turtles = [makeTurtle({ morph: {} })]; sel = turtles[0]; stars = 99999; return { away: 0, fresh: true }; } // never touch the real save
   let d3 = null;
   try { d3 = JSON.parse(localStorage.getItem(SAVE3)); } catch { }
   if (d3?.yards?.length) {
@@ -489,7 +529,7 @@ function load() {
   poops = d.poops || []; bowl.level = d.level ?? 1; foods = d.foods || [];
   turtles = d.turtles.map(o => makeTurtle({ ...o, gut: o.gut || [] }));
   sel = turtles[d.sel] || turtles[0];
-  base = d.base || null; up = { ...up, ...(d.up || {}) }; up.size = { ...(up.size || {}) }; objs = (d.objs || []).map(o => (o.kind === 'tree' ? { kind: 'deco', type: 'tree', seed: o.seed ?? Math.random(), x: o.x, y: o.y } : o)); plots = d.plots || [];
+  base = d.base || null; up = { ...up, ...(d.up || {}) }; up.size = { ...(up.size || {}) }; objs = (d.objs || []).map(o => (o.kind === 'tree' ? { kind: 'deco', type: 'tree', seed: o.seed ?? Math.random(), x: o.x, y: o.y } : unspin(o))); plots = d.plots || [];
   stars = d.stars ?? 30; lastDaily = d.lastDaily || '';
   loot = { ...loot, ...(d.loot || {}) };
   if (d.bowlPos) Object.assign(bowl, d.bowlPos);
@@ -789,6 +829,15 @@ function goalFor() {
         const f = o.friend;
         if (f && dist(f, T) < (f.S + S) * 1.8) { actStar(); st.social = clamp(st.social + 12, 0, 100); f.st.social = clamp(f.st.social + 6, 0, 100); emit(T.x, T.y - S, 'heart', 2); T.a = Math.atan2(f.y - T.y, f.x - T.x); }
       }
+      if (o.then === 'furn' && objs.includes(o.on)) {
+        const v = DECOS[o.on.type].visit;
+        T.rest = { kind: 'bask', t: rand(8, 18) }; if (v.face !== undefined) T.a = v.face;
+        st.happy = clamp(st.happy + (v.cheer ? 8 : 3), 0, 100);
+        if (v.clean) { T.mud = 0; st.clean = 100; for (let i = 0; i < 8; i++) emit(T.x, T.y, 'drop'); emit(T.x, T.y, 'sparkle', 6); }
+        if (v.warm) st.warm = clamp(st.warm + 10, 0, 100);
+        if (v.cheer) emit(T.x, T.y - S, 'heart');
+        actStar();
+      }
       if (o.then === 'slide') { const sl = objOf('slide'); if (sl) T.sliding = { t: 0, from: { x: T.x, y: T.y }, to: wld(sl, -SLIDE.len / 2 - 55, 0) }; }
     } };
   }
@@ -842,6 +891,14 @@ function pickOuting() {
     return { route: [wld(slide, -h - 30, 0), wld(slide, -h + 4, 0), wld(slide, h - 10, 0)], then: 'slide' };
   }]);
   if (mirror) opts.push([0.05 + tr.curious * 0.35, () => ({ route: [wld(mirror, 0, 50)], then: 'mirror' })]);
+  for (const o of objs) { // lounge on the sofa, watch TV, take a bath, warm up by the fire
+    const v = o.kind === 'deco' && DECOS[o.type]?.visit; if (!v) continue;
+    let w = v.w;
+    if (v.warm) w += st.warm < 60 ? 2 : dkNow > 0.5 ? 0.3 : 0;
+    if (v.clean) w += (st.clean ?? 100) < 60 || T.mud > 0 ? 1 : 0;
+    if (v.cheer) w += st.happy < 50 ? 0.4 : tr.curious * 0.1;
+    opts.push([w, () => ({ route: [wld(o, v.at[0] + rand(-1, 1) * v.sp[0], v.at[1] + rand(-1, 1) * v.sp[1])], then: 'furn', on: o })]);
+  }
   const others = turtles.filter(o => o !== T && o.releasing === undefined && !o.dying);
   if (others.length) opts.push([st.social < 40 ? 4 : 0.1 + tr.friendly * 0.3, () => { // go see a friend
     const f = others.reduce((b, o) => (dist(o, T) < dist(b, T) ? o : b)), d = Math.max(1, dist(f, T)), gap = (f.S + S) * 1.1;
@@ -1117,6 +1174,11 @@ function bedSpot() {
   if (hut) opts.push([1, () => [wld(hut, 0, HUT.r + 30), wld(hut, rand(-15, 15), rand(-10, 10))]]);
   if (cave) opts.push([0.4 + (1 - T.traits.friendly), () => [wld(cave, 0, CAVE.r + 28), wld(cave, rand(-12, 12), rand(-8, 8))]]);
   if (bed) opts.push([1.6, () => [wld(bed, rand(-0.55, 0.55) * BED.rx, rand(-0.5, 0.5) * BED.ry)]]);
+  const soft = objs.filter(o => o.kind === 'deco' && DECOS[o.type]?.nap); // turtle beds, sofas, cushions
+  if (soft.length) opts.push([1.2 + soft.length * 0.3, () => {
+    const b = soft.reduce((a, o) => (dist(o, T) * rand(0.6, 1.4) < dist(a, T) ? o : a)), [rx, ry, oy] = DECOS[b.type].nap;
+    return [wld(b, rand(-0.5, 0.5) * rx, oy + rand(-0.5, 0.5) * ry)];
+  }]);
   if (tr.length && day) opts.push([2, () => { // nearest tree's shade
     const tree = tr.reduce((b, o) => (dist(o, T) < dist(b, T) ? o : b)), L = treeLook(tree), a = rand(0, 7), d = rand(20, L.R * 0.6);
     return [{ x: clamp(tree.x + L.lean + Math.cos(a) * d, 40, YW - 40), y: clamp(tree.y - 10 + Math.sin(a) * d * 0.6, 30, YH - 20) }];
@@ -1127,7 +1189,9 @@ function bedSpot() {
   return opts[0][1]();
 }
 const near = (kind, t, rr) => { const o = objOf(kind); return !!o && dist(t, o) < rr; };
-const onBed = t => { const b = objOf('mossbed'), q = b && loc(b, t); return !!b && (q.x / BED.rx) ** 2 + (q.y / BED.ry) ** 2 < 1; };
+const inNap = (o, t) => { const [rx, ry, oy] = DECOS[o.type].nap, q = loc(o, t); return (q.x / (rx + 6)) ** 2 + ((q.y - oy) / (ry + 6)) ** 2 < 1; };
+const onBed = t => { const b = objOf('mossbed'), q = b && loc(b, t); return (!!b && (q.x / BED.rx) ** 2 + (q.y / BED.ry) ** 2 < 1) || objs.some(o => o.kind === 'deco' && DECOS[o.type]?.nap && inNap(o, t)); };
+const byFire = t => objs.some(o => o.kind === 'deco' && DECOS[o.type]?.warm && dist(t, { x: o.x, y: o.y + 30 }) < DECOS[o.type].warm);
 const inShade = t => trees().some(o => { const L = treeLook(o); return ((t.x - o.x - L.lean) / L.R) ** 2 + ((t.y - o.y + 10) / (L.R * 0.72)) ** 2 < 1; });
 function onLookout(t) { // 0 = on the ground, 1 = up on the plateau
   const o = objOf('lookout'); if (!o) return 0;
@@ -1170,7 +1234,7 @@ function updateStats(dt) {
   st.social = clamp(st.social + dt * (cuddle ? 0.6 : T.rest?.kind === 'mirror' ? 0.4 : -0.05 * lerp(0.3, 1.6, T.traits.friendly)), 0, 100);
   // energy: drains while awake, back with sleep (best in the hut, worse under the lamp)
   const caveIn = inCave(T), bedIn = onBed(T), shade = inShade(T) && dk < 0.3, rockR = T.rest?.kind === 'bask' && ROCKS[T.rest.on];
-  const heated = near('heatrock', T, ROCKS.heatrock.rx * sizeK('heatrock') + 30), misty = near('fog', T, FOG_R);
+  const heated = near('heatrock', T, ROCKS.heatrock.rx * sizeK('heatrock') + 30) || byFire(T), misty = near('fog', T, FOG_R);
   st.energy = clamp(st.energy + dt * (asleep ? (hutIn || caveIn ? 1 : bedIn ? 1.1 : 0.6) * (warm ? 0.5 : 1) : rockR?.nap ? 0.5 : T.rest?.kind === 'bask' ? 0.1 : -0.03 * lerp(0.8, 1.25, T.traits.playful) * (shade ? 0.5 : 1)), 0, 100);
   if (st.energy <= 2 && !asleep && !T.eat && T.drinkT <= 0 && !T.userTarget && !T.sliding) { T.rest = { kind: 'sleep', t: 30 }; T.outing = null; } // dozes off right where it is
   // warmth: nights are chilly away from the lamp, the hut or a sleeping buddy
@@ -1425,6 +1489,256 @@ function drawStink(o, time, c = ctx) { // wavy green stench lines rising off yuc
   }
   c.restore();
 }
+// ---------- accessories ----------
+// Each turtle buys its own with ⭐ (kept in t.closet, so they travel with it to other yards and friends) and wears
+// up to one per slot (t.acc = { hat, face, neck, back, feet }). Everything is drawn from above.
+const ACC_SLOTS = { hat: ['🎩', 'Hats'], face: ['🕶️', 'Face'], neck: ['🎀', 'Neck'], back: ['🎒', 'Back'], feet: ['🥾', 'Feet'] };
+const ACCS = {
+  party: { slot: 'hat', icon: '🥳', name: 'Party hat', cost: 40 },
+  beanie: { slot: 'hat', icon: '🧶', name: 'Bobble beanie', cost: 50 },
+  cap: { slot: 'hat', icon: '🧢', name: 'Ball cap', cost: 50 },
+  top: { slot: 'hat', icon: '🎩', name: 'Top hat', cost: 70 },
+  flowers: { slot: 'hat', icon: '🌸', name: 'Flower crown', cost: 70 },
+  sun: { slot: 'hat', icon: '👒', name: 'Sun hat', cost: 90 },
+  wizard: { slot: 'hat', icon: '🧙', name: 'Wizard hat', cost: 120 },
+  crown: { slot: 'hat', icon: '👑', name: 'Royal crown', cost: 200 },
+  specs: { slot: 'face', icon: '🤓', name: 'Round specs', cost: 40 },
+  shades: { slot: 'face', icon: '🕶️', name: 'Sunglasses', cost: 50 },
+  hearts: { slot: 'face', icon: '💖', name: 'Heart glasses', cost: 70 },
+  bowtie: { slot: 'neck', icon: '🎀', name: 'Bow tie', cost: 35 },
+  bell: { slot: 'neck', icon: '🔔', name: 'Bell collar', cost: 40 },
+  scarf: { slot: 'neck', icon: '🧣', name: 'Cosy scarf', cost: 50 },
+  pearls: { slot: 'neck', icon: '📿', name: 'Pearl necklace', cost: 90 },
+  backpack: { slot: 'back', icon: '🎒', name: 'Backpack', cost: 60 },
+  cape: { slot: 'back', icon: '🦸', name: 'Hero cape', cost: 90 },
+  wings: { slot: 'back', icon: '🧚', name: 'Fairy wings', cost: 140 },
+  booties: { slot: 'feet', icon: '🧦', name: 'Knit booties', cost: 50 },
+  boots: { slot: 'feet', icon: '🥾', name: 'Rain boots', cost: 60 },
+  sneakers: { slot: 'feet', icon: '👟', name: 'Sneakers', cost: 80 },
+};
+const accOn = (t, slot) => { const k = t.acc?.[slot]; return ACCS[k]?.slot === slot ? k : null; };
+const closetWorth = t => (t.closet || []).reduce((a, k) => a + (ACCS[k]?.cost || 0), 0);
+const discOn = c => (x, y, rx, ry, fill, stroke, w = 1) => { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = w; c.stroke(); } };
+
+// hat + glasses, in the head's frame (origin = head pivot, +x = snout)
+function drawHeadAccs(c, t, S, hs, time) {
+  const h = accOn(t, 'hat'), f = accOn(t, 'face');
+  if (h) drawHat(c, h, S, hs, time);
+  if (f) drawFace(c, f, S, hs);
+}
+function drawFace(c, kind, S, hs) {
+  const u = S * hs, lw = Math.max(0.7, u * 0.03), ex = u * 0.17, ey = u * 0.2;
+  c.save(); c.lineCap = 'round';
+  const frame = kind === 'specs' ? '#6b3f1e' : kind === 'hearts' ? '#d02e6c' : '#15151a';
+  c.strokeStyle = frame; c.lineWidth = lw;
+  c.beginPath(); // arms back along the sides of the head, and the bridge over the snout
+  for (const s of [-1, 1]) { c.moveTo(ex - u * 0.05, s * (ey + u * 0.1)); c.lineTo(-u * 0.12, s * u * 0.27); }
+  c.moveTo(ex + u * 0.02, -ey + u * 0.1); c.quadraticCurveTo(ex + u * 0.1, 0, ex + u * 0.02, ey - u * 0.1);
+  c.stroke();
+  for (const s of [-1, 1]) {
+    c.save(); c.translate(ex, s * ey);
+    if (kind === 'hearts') { // heart lenses with the point toward the snout
+      const r = u * 0.13; c.rotate(Math.PI / 2);
+      c.beginPath(); c.moveTo(0, r * 0.95); c.bezierCurveTo(-r * 1.4, r * 0.1, -r * 0.9, -r * 0.95, 0, -r * 0.35); c.bezierCurveTo(r * 0.9, -r * 0.95, r * 1.4, r * 0.1, 0, r * 0.95); c.closePath();
+      c.fillStyle = '#ff5c9acc'; c.fill(); c.stroke();
+      c.fillStyle = '#ffffff99'; c.beginPath(); c.ellipse(-r * 0.4, -r * 0.3, r * 0.18, r * 0.1, -0.6, 0, 7); c.fill();
+    } else {
+      const r = u * (kind === 'shades' ? 0.12 : 0.115);
+      c.beginPath(); c.arc(0, 0, r, 0, 7); c.fillStyle = kind === 'shades' ? '#1b1b22' : '#dff3ff33'; c.fill(); c.stroke();
+      c.strokeStyle = kind === 'shades' ? '#ffffff70' : '#ffffffaa'; c.lineWidth = Math.max(0.6, u * 0.025);
+      c.beginPath(); c.arc(0, 0, r * 0.62, -2.6, -1.6); c.stroke(); // glint
+      c.strokeStyle = frame; c.lineWidth = lw;
+    }
+    c.restore();
+  }
+  c.restore();
+}
+// neck things, drawn over the neck before the head and shell go on. base -> (hx, hy) is the neck, nw its width
+function drawNeckAcc(c, kind, base, hx, hy, ang, nw, time) {
+  const at = f => [base.x + (hx - base.x) * f, base.y + (hy - base.y) * f], d = discOn(c), lw = Math.max(0.7, nw * 0.07);
+  c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+  const place = f => { const [x, y] = at(f); c.translate(x, y); c.rotate(ang); };
+  if (kind === 'bowtie') {
+    place(0.62); const w = nw * 0.95, h = nw * 0.42;
+    c.fillStyle = '#d8344a'; c.strokeStyle = '#8e1c2c'; c.lineWidth = lw;
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, 0); c.lineTo(-h, s * w); c.quadraticCurveTo(0, s * w * 1.12, h, s * w); c.closePath(); c.fill(); c.stroke(); }
+    c.fillStyle = '#fff6'; for (const [x, y] of [[-0.15, 0.55], [0.15, 0.8], [0.1, -0.5], [-0.15, -0.85]]) { c.beginPath(); c.arc(x * nw, y * nw, nw * 0.07, 0, 7); c.fill(); }
+    d(0, 0, h * 0.5, nw * 0.22, '#b8263a', '#8e1c2c', lw);
+  } else if (kind === 'bell') {
+    place(0.6);
+    c.fillStyle = '#e04848'; c.strokeStyle = '#9c2a2a'; c.lineWidth = lw;
+    c.beginPath(); c.roundRect(-nw * 0.18, -nw * 0.58, nw * 0.36, nw * 1.16, nw * 0.15); c.fill(); c.stroke();
+    d(nw * 0.3, 0, nw * 0.26, nw * 0.26, '#f4c430', '#b5841a', lw);
+    c.strokeStyle = '#8a5f10'; c.beginPath(); c.moveTo(nw * 0.36, -nw * 0.12); c.lineTo(nw * 0.36, nw * 0.12); c.stroke();
+    d(nw * 0.24, -nw * 0.09, nw * 0.07, nw * 0.05, '#fff8');
+  } else if (kind === 'scarf') {
+    const flap = Math.sin(time * 5) * nw * 0.18;
+    c.save(); place(0.55); // two tails blowing out to one side and back
+    for (const [w0, len, k] of [[0.3, 2.1, 0], [0.26, 1.7, 1]]) {
+      c.strokeStyle = '#3a8fd8'; c.lineWidth = nw * w0 * 2;
+      c.beginPath(); c.moveTo(0, nw * 0.45); c.quadraticCurveTo(-nw * 0.4, nw * (0.9 + k * 0.2), -nw * len * 0.6 + flap * (k ? -1 : 1), nw * (1.2 + len * 0.3)); c.stroke();
+      c.strokeStyle = '#f2f2f2'; c.lineWidth = nw * w0 * 2; c.setLineDash([nw * 0.18, nw * 0.3]);
+      c.stroke(); c.setLineDash([]);
+    }
+    c.restore();
+    place(0.55); const w = nw * 0.55, h = nw * 1.22;
+    c.fillStyle = '#3a8fd8'; c.strokeStyle = '#25609a'; c.lineWidth = lw;
+    c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, nw * 0.2); c.fill(); c.stroke();
+    c.fillStyle = '#f2f2f2'; for (const y of [-0.3, 0.05, 0.4]) c.fillRect(-w / 2 + lw, y * nw - nw * 0.07, w - lw * 2, nw * 0.14);
+  } else if (kind === 'pearls') {
+    place(0.55);
+    for (let i = 0; i <= 8; i++) { // a string of pearls draped across the neck, bowing toward the chest
+      const y = (i / 8 - 0.5) * nw * 1.25, x = -Math.cos((i / 8 - 0.5) * Math.PI) * nw * 0.22, r = nw * (i === 4 ? 0.17 : 0.13);
+      d(x, y, r, r, '#fbf6ee', '#cbbfae', Math.max(0.5, lw * 0.6)); d(x - r * 0.3, y - r * 0.3, r * 0.35, r * 0.35, '#fff');
+    }
+  }
+  c.restore();
+}
+// things on the shell, in the shell's frame (+x forward, already stretched for chubby turtles); ar = shell aspect
+function drawBackAcc(c, kind, S, ar, time, moving) {
+  const d = discOn(c), lw = Math.max(0.8, S * 0.04);
+  c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+  if (kind === 'backpack') {
+    c.strokeStyle = '#7a4416'; c.lineWidth = S * 0.09; // straps running up to the front rim
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, s * S * ar * 0.28); c.quadraticCurveTo(S * 0.45, s * S * ar * 0.36, S * 0.82, s * S * ar * 0.3); c.stroke(); }
+    c.fillStyle = '#00000030'; c.beginPath(); c.roundRect(-S * 0.62, -S * ar * 0.4, S * 0.78, S * ar * 0.86, S * 0.2); c.fill();
+    c.fillStyle = '#f08a24'; c.strokeStyle = '#a85a12'; c.lineWidth = lw;
+    c.beginPath(); c.roundRect(-S * 0.66, -S * ar * 0.44, S * 0.78, S * ar * 0.86, S * 0.2); c.fill(); c.stroke();
+    c.fillStyle = '#d8721a'; c.beginPath(); c.roundRect(-S * 0.66, -S * ar * 0.44, S * 0.3, S * ar * 0.86, [S * 0.2, 0, 0, S * 0.2]); c.fill(); c.stroke(); // flap at the back
+    c.fillStyle = '#ffd84a'; c.beginPath(); c.roundRect(-S * 0.1, -S * ar * 0.22, S * 0.15, S * ar * 0.44, S * 0.05); c.fill(); // pocket
+    d(-S * 0.36, 0, S * 0.05, S * 0.05, '#ffd84a', '#a85a12', lw * 0.6); // buckle
+  } else if (kind === 'cape') {
+    const wav = Math.sin(time * (moving ? 9 : 2.5)), sp = moving ? 1 : 0.4;
+    c.fillStyle = '#d8344a'; c.strokeStyle = '#8e1c2c'; c.lineWidth = lw;
+    c.beginPath(); c.moveTo(S * 0.7, -S * ar * 0.32);
+    c.quadraticCurveTo(S * 0.1, -S * ar * 0.95, -S * 1.05, -S * ar * (0.85 + wav * 0.08 * sp));
+    for (let i = 1; i <= 4; i++) { const y = -0.85 + i * 0.425; c.quadraticCurveTo(-S * (1.2 + Math.sin(time * 6 + i) * 0.08 * sp), S * ar * (y - 0.21), -S * (1.05 + (i % 2 ? 0.06 : 0)), S * ar * y); } // wavy hem
+    c.quadraticCurveTo(S * 0.1, S * ar * 0.95, S * 0.7, S * ar * 0.32); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#ffffff26'; c.lineWidth = S * 0.05;
+    for (const y of [-0.4, 0, 0.4]) { c.beginPath(); c.moveTo(S * 0.4, y * S * ar * 0.6); c.quadraticCurveTo(-S * 0.3, y * S * ar * 1.1, -S, y * S * ar * 1.4); c.stroke(); } // folds
+    c.fillStyle = '#ffd84a'; c.beginPath(); // star badge
+    for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, r = (i % 2 ? 0.1 : 0.24) * S; c.lineTo(-S * 0.25 + Math.cos(a) * r, Math.sin(a) * r); } c.closePath(); c.fill();
+    d(S * 0.7, 0, S * 0.1, S * 0.1, '#f2c230', '#b5841a', lw * 0.7); // clasp at the neck
+  } else if (kind === 'wings') {
+    const flap = 0.75 + 0.25 * Math.sin(time * (moving ? 14 : 4));
+    for (const s of [-1, 1]) for (const [x, len, wd, a, col] of [[0.1, 1.05, 0.62, 0.3, '#bfe6ff'], [-0.15, 0.8, 0.48, 0.85, '#ffc8ec']]) {
+      c.save(); c.translate(x * S, s * S * ar * 0.15); c.rotate(s * (Math.PI / 2 + a)); c.scale(1, flap);
+      c.globalAlpha = 0.72; c.fillStyle = col; c.strokeStyle = '#ffffff'; c.lineWidth = lw * 0.8;
+      c.beginPath(); c.ellipse(len * S * 0.5, 0, len * S * 0.5, wd * S * 0.5, 0, 0, 7); c.fill(); c.globalAlpha = 1; c.stroke();
+      c.strokeStyle = '#ffffffaa'; c.lineWidth = lw * 0.5; c.beginPath(); c.moveTo(S * 0.05, 0); c.lineTo(len * S * 0.85, 0); c.stroke();
+      c.restore();
+    }
+    for (let i = 0; i < 3; i++) { const a = time * 2 + i * 2.1, r = S * (0.95 + 0.1 * Math.sin(time * 3 + i)); d(Math.cos(a) * r * 0.8, Math.sin(a) * r * ar, S * 0.04, S * 0.04, '#fffbe0'); } // sparkles
+  }
+  c.restore();
+}
+// footwear over each foot (world coords): foot at (fx, fy), radius fr, pointing out along `out`
+function drawBoot(c, kind, fx, fy, fr, out, lift) {
+  const d = discOn(c), lw = Math.max(0.7, fr * 0.14);
+  c.save(); c.translate(fx, fy); c.rotate(out); c.lineCap = 'round';
+  if (kind === 'booties') {
+    d(fr * 0.1, 0, fr * 1.12, fr * 1.02, '#f3a6c8', '#c0698f', lw);
+    c.strokeStyle = '#e48ab2'; c.lineWidth = lw * 0.8; // knit rows
+    for (const x of [-0.25, 0.25, 0.7]) { c.beginPath(); c.moveTo(x * fr, -fr * 0.85); c.quadraticCurveTo(x * fr + fr * 0.2, 0, x * fr, fr * 0.85); c.stroke(); }
+    c.strokeStyle = '#fff4f8'; c.lineWidth = fr * 0.34; c.beginPath(); c.arc(fr * 0.1, 0, fr * 0.95, Math.PI * 0.72, Math.PI * 1.28); c.stroke(); // fluffy cuff
+    d(fr * 1.1, 0, fr * 0.3, fr * 0.3, '#fff', '#e7c9d8', lw * 0.6); // pompom on the toe
+  } else if (kind === 'boots') {
+    d(fr * 0.15, 0, fr * 1.15, fr * 1.02, '#f7c932', '#b88a14', lw);
+    d(fr * 0.65, -fr * 0.25, fr * 0.28, fr * 0.15, '#ffffff70');
+    c.strokeStyle = '#d9a91f'; c.lineWidth = fr * 0.28; c.beginPath(); c.arc(fr * 0.15, 0, fr * 0.9, Math.PI * 0.7, Math.PI * 1.3); c.stroke(); // rolled top
+  } else if (kind === 'sneakers') {
+    d(fr * 0.2, 0, fr * 1.25, fr * 0.95, '#ffffff', '#9aa0aa', lw);
+    d(fr * 0.95, 0, fr * 0.42, fr * 0.66, '#e8ebf0'); // toe cap
+    c.strokeStyle = '#e04848'; c.lineWidth = fr * 0.26; c.beginPath(); c.moveTo(-fr * 0.6, fr * 0.55); c.quadraticCurveTo(fr * 0.2, fr * 0.1, fr * 0.8, fr * 0.65); c.stroke(); // stripe
+    c.strokeStyle = '#4a5060'; c.lineWidth = lw * 0.8; // laces
+    for (const x of [-0.2, 0.2, 0.55]) { c.beginPath(); c.moveTo(x * fr, -fr * 0.3); c.lineTo(x * fr + fr * 0.15, fr * 0.2); c.stroke(); }
+  }
+  if (lift > 0) d(-fr * 0.1, 0, fr * 1.2, fr * 1.0, `rgba(255,255,255,${lift * 0.15})`); // catches the light while lifted
+  c.restore();
+}
+function drawHat(c, kind, S, hs, time = 0) {
+  if (ACCS[kind]?.slot !== 'hat') return;
+  const u = S * hs, lw = w => Math.max(0.6, u * w); // u = head size; every measurement below is a fraction of it
+  const disc = (x, y, rx, ry, fill, stroke, w = 0.03) => { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw(w); c.stroke(); } };
+  c.save(); c.translate(-u * 0.06, 0); c.lineCap = 'round'; c.lineJoin = 'round';
+  disc(u * 0.03, u * 0.04, u * 0.3, u * 0.3, '#00000026'); // soft shadow on the head
+  if (kind === 'top') {
+    disc(0, 0, u * 0.3, u * 0.3, '#2b2b33', '#141418');
+    disc(0, 0, u * 0.19, u * 0.19, '#c8384a'); // band peeking out round the crown
+    disc(0, 0, u * 0.16, u * 0.16, '#3a3a45', '#141418');
+    disc(-u * 0.04, -u * 0.05, u * 0.07, u * 0.04, '#ffffff30');
+  } else if (kind === 'party') {
+    const r = u * 0.24, cols = ['#ff6fa8', '#ffd84a', '#5ec8f2', '#8be06a'];
+    for (let i = 0; i < 8; i++) { // seen from above a cone is a pinwheel of stripes meeting at the tip
+      c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, r, i / 8 * Math.PI * 2 - 0.02, (i + 1) / 8 * Math.PI * 2 + 0.02); c.closePath(); c.fillStyle = cols[i % 4]; c.fill();
+    }
+    c.beginPath(); c.arc(0, 0, r, 0, 7); c.strokeStyle = '#c84a7a'; c.lineWidth = lw(0.03); c.stroke();
+    for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; disc(Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.95, u * 0.035, u * 0.035, '#fff8'); } // fluffy trim
+    disc(0, 0, u * 0.08, u * 0.08, '#fff', '#e0d4ea'); // pompom on the tip
+  } else if (kind === 'beanie') {
+    const r = u * 0.27;
+    disc(0, 0, r, r, '#e2564a', '#a8342c');
+    c.strokeStyle = '#b8403688'; c.lineWidth = lw(0.025); // knit ribs running up to the top
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; c.beginPath(); c.moveTo(Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3); c.lineTo(Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.95); c.stroke(); }
+    c.beginPath(); c.arc(0, 0, r * 0.88, 0, 7); c.strokeStyle = '#f4efe2'; c.lineWidth = lw(0.07); c.stroke(); // white cuff
+    for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2 + 0.3; disc(Math.cos(a) * u * 0.07, Math.sin(a) * u * 0.07, u * 0.05, u * 0.05, '#fbf6ea'); } // the bobble
+    disc(0, 0, u * 0.08, u * 0.08, '#fff');
+  } else if (kind === 'cap') {
+    c.beginPath(); c.ellipse(u * 0.2, 0, u * 0.24, u * 0.2, 0, -Math.PI / 2, Math.PI / 2); c.closePath(); // bill out over the snout
+    c.fillStyle = '#2f6fd0'; c.fill(); c.strokeStyle = '#1d4a90'; c.lineWidth = lw(0.03); c.stroke();
+    disc(0, 0, u * 0.25, u * 0.25, '#3f86ea', '#1d4a90');
+    c.strokeStyle = '#2a63b8'; c.lineWidth = lw(0.025);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(a) * u * 0.24, Math.sin(a) * u * 0.24); c.stroke(); } // panel seams
+    disc(0, 0, u * 0.04, u * 0.04, '#ffd84a');
+  } else if (kind === 'sun') {
+    const R = u * 0.42;
+    disc(0, 0, R, R * 0.95, '#ecca7e', '#bf9446');
+    c.strokeStyle = '#cfa75c'; c.lineWidth = lw(0.02); // straw weave
+    for (const k of [0.55, 0.72, 0.88]) { c.beginPath(); c.ellipse(0, 0, R * k, R * 0.95 * k, 0, 0, 7); c.stroke(); }
+    c.strokeStyle = '#ef7aa0'; c.lineWidth = lw(0.07); // ribbon tails trailing behind, fluttering
+    c.beginPath(); c.moveTo(-R * 0.3, u * 0.03); c.quadraticCurveTo(-R * 0.75, u * 0.2, -R * 1.05, u * 0.12 + Math.sin(time * 3) * u * 0.04); c.stroke();
+    c.beginPath(); c.moveTo(-R * 0.3, -u * 0.03); c.quadraticCurveTo(-R * 0.7, -u * 0.08, -R * 0.95, -u * 0.02 + Math.sin(time * 3 + 1) * u * 0.04); c.stroke();
+    disc(0, 0, u * 0.2, u * 0.2, '#ef7aa0');
+    disc(0, 0, u * 0.17, u * 0.17, '#f2d690', '#c99e52');
+    disc(-u * 0.14, u * 0.12, u * 0.06, u * 0.06, '#ffd84a', '#e8b030'); // little daisy on the band
+  } else if (kind === 'wizard') {
+    const R = u * 0.36;
+    disc(0, 0, R, R, '#4b3a9a', '#2c2068');
+    const tip = { x: -u * 0.12, y: u * 0.06 }; // the floppy point leans back
+    for (let i = 0; i < 10; i++) {
+      c.beginPath(); c.moveTo(tip.x, tip.y); c.arc(0, 0, R * 0.62, i / 10 * Math.PI * 2, (i + 1) / 10 * Math.PI * 2 + 0.02); c.closePath();
+      c.fillStyle = i % 2 ? '#6a55c8' : '#5c48b4'; c.fill();
+    }
+    c.fillStyle = '#ffe36a';
+    for (const [x, y, s] of [[0.24, -0.14, 0.05], [-0.2, -0.24, 0.04], [0.06, 0.28, 0.045], [-0.3, 0.1, 0.035], [0.12, -0.02, 0.035]]) {
+      const tw = 0.7 + 0.3 * Math.sin(time * 4 + x * 20); // twinkling stars
+      c.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, rr = (i % 2 ? 0.4 : 1) * s * u * tw; c.lineTo(x * u + Math.cos(a) * rr, y * u + Math.sin(a) * rr); } c.closePath(); c.fill();
+    }
+    disc(tip.x, tip.y, u * 0.04, u * 0.04, '#ffe36a');
+  } else if (kind === 'crown') {
+    const r = u * 0.22, n = 5;
+    c.beginPath(); // points all round, like a star with a hole in the middle
+    for (let i = 0; i <= n * 2; i++) { const a = i / (n * 2) * Math.PI * 2, rr = i % 2 ? r : r * 1.35; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    c.closePath(); c.fillStyle = '#f2c230'; c.fill(); c.strokeStyle = '#b5841a'; c.lineWidth = lw(0.03); c.stroke();
+    disc(0, 0, r * 0.72, r * 0.72, '#8a1f3a', '#b5841a'); // velvet cap inside
+    disc(-r * 0.2, -r * 0.2, r * 0.25, r * 0.15, '#ffffff22');
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; disc(Math.cos(a) * r * 1.3, Math.sin(a) * r * 1.3, u * 0.035, u * 0.035, '#fff6d8'); }
+    const gems = ['#e8384a', '#3fa0f0', '#4cd07a'];
+    for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; disc(Math.cos(a) * r * 0.86, Math.sin(a) * r * 0.86, u * 0.04, u * 0.04, gems[i % 3]); }
+    const sh = (time * 0.6) % 3; if (sh < 1) disc(Math.cos(sh * 6.28) * r * 1.3, Math.sin(sh * 6.28) * r * 1.3, u * 0.05, u * 0.05, '#fffbe6'); // twinkle running round the points
+  } else if (kind === 'flowers') {
+    const r = u * 0.24;
+    c.beginPath(); c.arc(0, 0, r, 0, 7); c.strokeStyle = '#5f9e3a'; c.lineWidth = lw(0.05); c.stroke(); // vine
+    const cols = ['#ff8fb8', '#ffffff', '#ffd84a', '#c79bff', '#ff8fb8', '#8fd4ff', '#ffffff', '#ffb36b'];
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2, x = Math.cos(a) * r, y = Math.sin(a) * r;
+      disc(Math.cos(a + 0.4) * r, Math.sin(a + 0.4) * r, u * 0.05, u * 0.025, '#6fb84a'); // leaf
+      for (let p = 0; p < 5; p++) { const b = p / 5 * Math.PI * 2 + a; disc(x + Math.cos(b) * u * 0.045, y + Math.sin(b) * u * 0.045, u * 0.04, u * 0.04, cols[i]); }
+      disc(x, y, u * 0.03, u * 0.03, '#f4b400');
+    }
+  }
+  c.restore();
+}
 function drawTurtle(time, c = ctx) {
   const g = G(), L = look(g), wide = 1 + 0.25 * T.chub;
   const shiver = st.warm < MOOD.cold && !T.rest ? Math.sin(time * 55) * Math.max(0.6, S * 0.03) : 0; // cold: little shivers
@@ -1458,7 +1772,8 @@ function drawTurtle(time, c = ctx) {
     c.fillStyle = lift > 0 ? skinLight : skin; c.beginPath(); c.arc(fx, fy, fr, 0, 7); c.fill();
     // adult scale spots on the feet
     if (g > 0.5) { c.fillStyle = skinDark; c.globalAlpha = (g - 0.5) * 1.4; c.beginPath(); c.arc(fx - fr * 0.3, fy - fr * 0.2, fr * 0.22, 0, 7); c.arc(fx + fr * 0.3, fy + fr * 0.25, fr * 0.18, 0, 7); c.fill(); c.globalAlpha = 1; }
-    const out = Math.atan2(fy - hip.y, fx - hip.x);
+    const out = Math.atan2(fy - hip.y, fx - hip.x), boot = accOn(T, 'feet');
+    if (boot) return drawBoot(c, boot, fx, fy, fr, out, lift); // footwear hides the claws
     c.fillStyle = '#ece4cc';
     const cr = Math.max(1, S * 0.06 * L.claw);
     for (let k = -1; k <= 1; k++) {
@@ -1502,7 +1817,8 @@ function drawTurtle(time, c = ctx) {
     c.strokeStyle = `rgba(236,206,92,${L.stripes * 0.85})`; c.lineWidth = Math.max(1, S * 0.04);
     for (const s of [-1, 1]) { c.beginPath(); c.moveTo(base.x + nx * s, base.y + ny * s); c.lineTo(hx + nx * s, hy + ny * s); c.stroke(); }
   }
-  const hs = L.head;
+  { const nk = accOn(T, 'neck'); if (nk) drawNeckAcc(c, nk, base, hx, hy, T.headA, nw, time); }
+  const hs = L.head, hatAt = { x: hx, y: hy, a: T.headA }; // the hat goes on after the shell, so it's never tucked under it
   c.save(); c.translate(hx, hy); c.rotate(T.headA);
   c.fillStyle = skin; c.strokeStyle = skinDark; c.lineWidth = 1.5;
   c.beginPath(); c.ellipse(S * 0.08 * hs, 0, S * 0.36 * hs, S * 0.28 * hs, 0, 0, 7); c.fill(); c.stroke();
@@ -1618,7 +1934,9 @@ function drawTurtle(time, c = ctx) {
     c.fillStyle = '#d9cdb0'; c.beginPath(); c.arc(-0.65 * S, 0.2 * S, 1, 0, 7); c.arc(-0.5 * S, 0.05 * S, 0.8, 0, 7); c.fill();
     c.globalAlpha = 1;
   }
+  { const bk = accOn(T, 'back'); if (bk) drawBackAcc(c, bk, S, ar, time, T.v > 5); }
   c.restore();
+  if (T.acc) { c.save(); c.translate(hatAt.x, hatAt.y); c.rotate(hatAt.a); drawHeadAccs(c, T, S, hs, time); c.restore(); }
 
   c.restore(); // shiver
   // name tag when there's more than one turtle
@@ -1730,7 +2048,8 @@ function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
     c.fillStyle = skin;
     c.beginPath(); c.arc(footTarget.x, footTarget.y, fr, 0, Math.PI * 2); c.fill();
 
-    const out = Math.atan2(footTarget.y - hip.y, footTarget.x - hip.x);
+    const out = Math.atan2(footTarget.y - hip.y, footTarget.x - hip.x), boot = accOn(turtle, 'feet');
+    if (boot) return drawBoot(c, boot, footTarget.x, footTarget.y, fr, out, 0);
     c.fillStyle = '#ece4cc';
     const cr = Math.max(1, S * 0.055 * (L.claw ?? 1));
     for (let k = -1; k <= 1; k++) {
@@ -1791,6 +2110,7 @@ function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
     }
   }
 
+  { const nk = accOn(turtle, 'neck'); if (nk) drawNeckAcc(c, nk, base, hx, hy, angle, nw, time); }
   c.save();
   c.translate(hx, hy);
   c.rotate(angle);
@@ -1926,7 +2246,9 @@ function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
   c.ellipse(-S * 0.15, -S * 0.3 * k, S * 0.45, S * 0.18, -0.2, 0, Math.PI * 2);
   c.fill();
 
+  { const bk = accOn(turtle, 'back'); if (bk) drawBackAcc(c, bk, S, ar, time, false); }
   c.restore(); // shell
+  if (turtle.acc) { c.save(); c.translate(hx, hy); c.rotate(angle); drawHeadAccs(c, turtle, S, hs, time); c.restore(); }
   c.restore(); // outer
 
   T = prevT;
@@ -1936,7 +2258,7 @@ function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
 const thumbCache = new Map();
 function turtleThumb(t, px = 40) {
   const p = { ...t, feet: null, headExt: 1, st: { health: 100, ...(t.st || {}) }, tint: t.tint || { shell: 0, skin: 0, light: 0 }, morph: t.morph || {}, growth: clamp(+t.growth || 0, 0, 1), chub: +t.chub || 0 };
-  const key = [p.name, p.born, p.growth.toFixed(2), p.chub.toFixed(2), Math.min(SICK, Math.round(p.st.health / 5) * 5), JSON.stringify(p.morph), JSON.stringify(p.tint), px].join('|');
+  const key = [p.name, p.born, p.growth.toFixed(2), p.chub.toFixed(2), Math.min(SICK, Math.round(p.st.health / 5) * 5), JSON.stringify(p.morph), JSON.stringify(p.tint), JSON.stringify(p.acc || {}), px].join('|');
   let src = thumbCache.get(key);
   if (!src) {
     const cv = document.createElement('canvas'); cv.width = cv.height = px * 2; // 2x for sharp screens
@@ -2217,16 +2539,40 @@ function hiveTap(p) {
 // Plants grow taller with time and change colour when ripe, plus a twinkle so ready ones stand out
 function drawCrop(c, x, y, f, time, sv) {
   const k = cropK(f), ripe = k >= 1, sway = Math.sin(time * 1.6 + sv * 6) * (0.5 + k * 1.5);
-  const stem = (x0, h, col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y); c.quadraticCurveTo(x0, y - h * 0.6, x0 + sway, y - h); c.stroke(); };
   const leaf = (lx, ly, a, l, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(lx + Math.cos(a) * l / 2, ly + Math.sin(a) * l / 2, l / 2, l / 5, a, 0, 7); c.fill(); };
   if (k < 0.12) { leaf(x - 1, y, -2.4, 6, '#7cc45a'); leaf(x + 1, y, -0.7, 6, '#7cc45a'); return; } // sprout
   if (f.crop === 'corn') {
-    const h = 6 + k * 26, col = ripe ? '#5f9e3a' : '#6fae45';
-    for (const dx of [-7, -2.5, 2.5, 7]) {
-      const hh = h * (0.85 + ((dx + 8) * 7 % 5) / 20);
-      stem(x + dx, hh, col, 1.8);
-      if (k > 0.45) { c.fillStyle = ripe ? '#f5d342' : '#b9d66a'; c.beginPath(); c.ellipse(x + dx + sway, y - hh - 4 * k, 2.2 * k + 0.6, 6 * k, 0, 0, 7); c.fill(); }
+    // corn stalks: a thick upright stalk, long arching strap leaves, ears on the side with silk, a tassel on top
+    const h = 8 + k * 36, col = ripe ? '#6e9a3a' : '#5fa83e', leafCol = ripe ? '#86a845' : '#6dba48';
+    c.lineCap = 'round';
+    for (const [dx, hk, side] of [[-6, 0.92, 1], [5, 1, -1]]) {
+      const x0 = x + dx, hh = h * hk, at = t => [x0 + sway * t * t, y - hh * t];
+      c.strokeStyle = col; c.lineWidth = 1.6 + k * 1.6; c.beginPath(); c.moveTo(x0, y); c.quadraticCurveTo(x0, y - hh * 0.6, x0 + sway, y - hh); c.stroke();
+      const nl = k < 0.35 ? 2 : k < 0.7 ? 4 : 5; // more leaves as it grows
+      c.strokeStyle = leafCol; c.lineWidth = 1.2 + k * 1.3;
+      for (let i = 0; i < nl; i++) {
+        const t = 0.18 + i * (0.72 / nl), s = (i % 2 ? 1 : -1) * side, [px, py] = at(t), L = (6 + k * 10) * (1 - t * 0.35);
+        c.beginPath(); c.moveTo(px, py); c.quadraticCurveTo(px + s * L * 0.7, py - L * 0.55, px + s * L + sway * 0.4, py + L * 0.15); c.stroke();
+      }
+      if (k > 0.5) { // ear on the stalk: green husk, then peeled back to golden kernels when ripe
+        const [ex, ey] = at(0.48), s = -side, a = -s * 0.45, ek = (k - 0.5) * 2, el = 3 + ek * 4;
+        c.save(); c.translate(ex + s * 2, ey - el * 0.6); c.rotate(a);
+        if (ripe) {
+          c.fillStyle = '#f5cf3a'; c.beginPath(); c.ellipse(0, 0, 2.6, el, 0, 0, 7); c.fill();
+          c.fillStyle = '#d9a91f'; for (let j = -2; j <= 2; j++) { c.fillRect(-1.6, j * el / 3, 1, 1); c.fillRect(0.6, j * el / 3 + 0.8, 1, 1); }
+          c.fillStyle = '#9bbb52'; c.beginPath(); c.ellipse(-2.2, el * 0.35, 1.6, el * 0.7, 0.35, 0, 7); c.ellipse(2.2, el * 0.35, 1.6, el * 0.7, -0.35, 0, 7); c.fill();
+        } else { c.fillStyle = '#8cc456'; c.beginPath(); c.ellipse(0, 0, 1.6 + ek, el, 0, 0, 7); c.fill(); }
+        c.strokeStyle = ripe ? '#8a5a2a' : '#d8c27a'; c.lineWidth = 0.8; c.beginPath(); // silk tuft
+        for (const sx of [-1, 0, 1]) { c.moveTo(0, -el); c.lineTo(sx * 1.8, -el - 2.5); }
+        c.stroke(); c.restore();
+      }
+      if (k > 0.6) { // tassel
+        const [tx, ty] = at(1); c.strokeStyle = ripe ? '#d8b25a' : '#c9cf7a'; c.lineWidth = 1; c.beginPath();
+        for (const a of [-2.3, -1.9, -1.57, -1.25, -0.85]) { const l = 3 + (k - 0.6) * 10; c.moveTo(tx, ty); c.quadraticCurveTo(tx + Math.cos(a) * l * 0.6, ty + Math.sin(a) * l, tx + Math.cos(a) * l, ty + Math.sin(a) * l * 0.6); }
+        c.stroke();
+      }
     }
+    c.lineCap = 'butt';
   } else if (f.crop === 'carrot') {
     const h = 5 + k * 18;
     if (k > 0.6) { c.fillStyle = '#f08a24'; c.beginPath(); c.ellipse(x, y + 1, 3 + k * 2.5, 2 + k * 1.5, 0, 0, 7); c.fill(); }
@@ -2287,6 +2633,7 @@ function lights() {
   if (fog) L.push({ x: fog.x, y: fog.y, r: FOG_R * 1.1, k: 0.45 });
   for (const o of objs) if (o.kind === 'deco' && o.type === 'crystal') L.push({ x: o.x, y: o.y - 20, r: 110, k: 0.8 });
   for (const o of objs) if (o.kind === 'deco' && o.type === 'lantern') L.push({ x: o.x, y: o.y, r: 95, k: 0.95, warm: true });
+  for (const o of objs) { const g = o.kind === 'deco' && DECOS[o.type]?.glow; if (g) L.push({ x: o.x, y: o.y + g.oy, r: g.r, k: g.k, warm: true }); }
   for (const f of flies) L.push({ x: f.x, y: f.y, r: 18, k: 0.6 * (0.5 + 0.5 * Math.sin(f.ph * 3)) });
   return L;
 }
@@ -2689,6 +3036,7 @@ function rollItem(setKey, minRar = 0) {
   return pool[0].id;
 }
 function dropTreasure(at, setKey) { // somewhere open in the yard (or right where a bird took off)
+  if (TRAILER) return; // keep trailer shots free of treasure sparkles
   for (let tries = 0; tries < 25; tries++) {
     const p = at || { x: rand(60, YW - 60), y: rand(60, YH - 60) };
     if (!at && (inPond(p) || dist(p, bowl) < bowl.r + 25 || objs.some(o => o.kind !== 'deco' && dist(o, p) < hitR(o) + 20))) continue;
@@ -2933,6 +3281,9 @@ const GROUND = {
   meadow: { name: 'Meadow', col: '#86b552', cost: 180, dots: ['#f26d8f', '#f7d14a', '#ffffff', '#b77df0'], big: true },
   brick: { name: 'Brick path', col: '#b5654a', cost: 220, pave: 'brick' },
   wood: { name: 'Boardwalk', col: '#a8794a', cost: 260, pave: 'wood' },
+  carpet: { name: 'Carpet', col: '#b98fb0', cost: 180, pave: 'carpet', dots: ['#caa3c2', '#a47e9c'] },
+  tiles: { name: 'Kitchen tiles', col: '#efe9dc', cost: 200, pave: 'check' },
+  parquet: { name: 'Parquet floor', col: '#c08a52', cost: 240, pave: 'parquet' },
   water: { name: 'Water', col: '#3f8fc4', cost: 1000 }, // dearer than every fountain upgrade together
 };
 const CHUNK = 8;
@@ -2945,9 +3296,9 @@ const tileRand = (c, r) => seeded(((c * 73856093) ^ (r * 19349663)) % 1000003 / 
 // a single flowing shape instead of a row of bumps.
 const SHADE = { // rim (drawn under the fill so only the outer edge shows) and deep-water colours
   grass: '#5f8f3a', moss: '#466f2c', meadow: '#679a3e', dirt: '#7d5c3c', soil: '#4f321a', gravel: '#989083',
-  stone: '#a39b8e', brick: '#8e4a34', wood: '#7a5530', water: '#c2a874',
+  stone: '#a39b8e', brick: '#8e4a34', wood: '#7a5530', water: '#c2a874', carpet: '#94708c', tiles: '#c9c0ad', parquet: '#8a5c32',
 };
-const LAYERS = ['bank', 'water', 'deep', 'dirt', 'soil', 'gravel', 'grass', 'moss', 'meadow', 'stone', 'brick', 'wood']; // bottom to top
+const LAYERS = ['bank', 'water', 'deep', 'dirt', 'soil', 'gravel', 'grass', 'moss', 'meadow', 'stone', 'brick', 'wood', 'carpet', 'tiles', 'parquet']; // bottom to top
 function addTileShape(path, x, y, rad, same, c, r) {
   const n = same(c, r - 1), e = same(c + 1, r), s2 = same(c, r + 1), w = same(c - 1, r);
   const o = 0.6; // tiny overlap so neighbours never show a hairline seam
@@ -2984,6 +3335,14 @@ function buildChunk(cx, cy, gmap = ground) {
     if (G.pave === 'stone') { const sp = L(t, 'lines', SHADE.stone).path; for (const [a, b] of [[2, 2], [TILE / 2 + 1, 2], [2, TILE / 2 + 1], [TILE / 2 + 1, TILE / 2 + 1]]) sp.rect(x + a, y + b, TILE / 2 - 3, TILE / 2 - 3); }
     if (G.pave === 'furrow') { const sp = L(t, 'lines', SHADE.soil).path; for (let i = 1; i < 4; i++) { sp.moveTo(x, y + i * 10); sp.lineTo(x + TILE, y + i * 10); } }
     if (G.pave === 'brick') { const sp = L(t, 'lines', SHADE.brick).path; for (let i = 1; i < 4; i++) { sp.moveTo(x, y + i * 10); sp.lineTo(x + TILE, y + i * 10); } for (let i = 0; i < 4; i++) for (let bx = i % 2 ? 10 : 0; bx < TILE; bx += 20) { sp.moveTo(x + bx, y + i * 10); sp.lineTo(x + bx, y + i * 10 + 10); } }
+    if (G.pave === 'check') { const h = TILE / 2, sq = L(t, 'dots', '#7fa8c9').path; sq.rect(x + 1, y + 1, h - 1, h - 1); sq.rect(x + h, y + h, h - 1, h - 1); const gl = L(t, 'lines', SHADE.tiles).path; gl.moveTo(x + h, y); gl.lineTo(x + h, y + TILE); gl.moveTo(x, y + h); gl.lineTo(x + TILE, y + h); }
+    if (G.pave === 'parquet') { // basket weave: each quarter's planks run the other way to its neighbours'
+      const h = TILE / 2, sp = L(t, 'lines', SHADE.parquet).path;
+      for (let qx = 0; qx < 2; qx++) for (let qy = 0; qy < 2; qy++) {
+        const ox = x + qx * h, oy = y + qy * h; sp.rect(ox, oy, h, h);
+        for (let i = 1; i < 4; i++) { const k = i * h / 4; if ((qx + qy) % 2) { sp.moveTo(ox + k, oy); sp.lineTo(ox + k, oy + h); } else { sp.moveTo(ox, oy + k); sp.lineTo(ox + h, oy + k); } }
+      }
+    }
     if (G.pave === 'wood') { const sp = L(t, 'lines', SHADE.wood).path; for (let i = 1; i < 5; i++) { sp.moveTo(x + i * 8, y); sp.lineTo(x + i * 8, y + TILE); } const nl = L(t, 'dots', '#5a3c20').path; for (let i = 0; i < 5; i++) { dot(nl, x + i * 8 + 4, y + 4, 0.9); dot(nl, x + i * 8 + 4, y + TILE - 4, 0.9); } }
   }
   return Object.values(layers);
@@ -3359,6 +3718,7 @@ for (const el of [bookEl, jobsEl]) {
 // ---------- decorations ----------
 function seeded(seed) { let s = Math.floor(seed * 2147483646) + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 function drawDeco(o, time, dk) {
+  if (DECOS[o.type]?.furn) return drawFurn(o, time, dk);
   const c = ctx, r = seeded(o.seed || 0.5), { x, y } = o;
   if (o.type === 'bbush') { // butterfly bush: a leafy mound with purple flower spikes
     c.fillStyle = '#0003'; c.beginPath(); c.ellipse(x + 3, y + 4, 26, 10, 0, 0, 7); c.fill();
@@ -3427,6 +3787,237 @@ function drawDeco(o, time, dk) {
     const glow = 0.45 + 0.55 * dk + Math.sin(time * 7 + x) * 0.05;
     c.fillStyle = `rgba(255,${Math.round(190 + 40 * dk)},90,${glow})`; c.beginPath(); c.roundRect(x - 6, y - 6, 12, 12, 3); c.fill();
     c.strokeStyle = '#3b2a1a'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x, y + 6); c.moveTo(x - 6, y); c.lineTo(x + 6, y); c.stroke();
+  }
+}
+
+// ---------- furniture ----------
+// Rugs, beds, sofas and tables are seen from above (they turn with ⟳); lamps, shelves, the clock and the like stand up.
+const furnIdx = o => { const n = FURN_PAL[DECOS[o.type].furn].length; return (o.col ?? Math.floor((o.seed || 0) * n)) % n; };
+const furnCol = o => FURN_PAL[DECOS[o.type].furn][furnIdx(o)];
+function tint(hex, k) { // k > 0 lighter, k < 0 darker
+  const n = parseInt(hex.slice(1), 16), f = v => Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k);
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+const BOOK_COLS = ['#c0392b', '#2e86c1', '#27ae60', '#f1c40f', '#8e44ad', '#e67e22', '#16a085', '#ecf0f1'];
+function drawFurn(o, time, dk) {
+  const c = ctx, m = furnCol(o), r = seeded(o.seed || 0.5), { x, y } = o;
+  const box = (col, bx, by, w, h, rad = 4) => { c.fillStyle = col; c.beginPath(); c.roundRect(bx, by, w, h, rad); c.fill(); };
+  const oval = (col, ex, ey, rx, ry) => { c.fillStyle = col; c.beginPath(); c.ellipse(ex, ey, rx, ry, 0, 0, 7); c.fill(); };
+  const shadow = (rx, ry, dx = 4, dy = 5) => oval('#0003', x + dx, y + dy, rx, ry);
+  switch (o.type) {
+    case 'ruground': {
+      oval(tint(m, 0.75), x, y, 47, 47);
+      c.strokeStyle = tint(m, 0.75); c.lineWidth = 1.5;
+      for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; c.beginPath(); c.moveTo(x + Math.cos(a) * 46, y + Math.sin(a) * 46); c.lineTo(x + Math.cos(a) * 51, y + Math.sin(a) * 51); c.stroke(); }
+      oval(m, x, y, 43, 43); oval(tint(m, 0.4), x, y, 33, 33); oval(tint(m, -0.15), x, y, 24, 24); oval(tint(m, 0.55), x, y, 13, 13); oval(m, x, y, 5, 5);
+      c.strokeStyle = tint(m, 0.55); c.lineWidth = 2; c.setLineDash([4, 4]); c.beginPath(); c.arc(x, y, 38, 0, 7); c.stroke(); c.setLineDash([]);
+      return;
+    }
+    case 'rugrect': {
+      const w = 112, h = 66;
+      c.strokeStyle = tint(m, 0.7); c.lineWidth = 1.5;
+      for (let i = 0; i <= 12; i++) { const yy = y - h / 2 + 3 + i * (h - 6) / 12; c.beginPath(); c.moveTo(x - w / 2 - 6, yy); c.lineTo(x + w / 2 + 6, yy); c.stroke(); }
+      box(m, x - w / 2, y - h / 2, w, h, 3);
+      for (let i = 0; i < 7; i++) if (i % 2) box(tint(m, 0.45), x - w / 2 + 6 + i * (w - 12) / 7, y - h / 2 + 4, (w - 12) / 7, h - 8, 0);
+      c.fillStyle = tint(m, -0.25); c.beginPath(); c.moveTo(x, y - 18); c.lineTo(x + 18, y); c.lineTo(x, y + 18); c.lineTo(x - 18, y); c.closePath(); c.fill();
+      c.fillStyle = tint(m, 0.7); c.beginPath(); c.moveTo(x, y - 8); c.lineTo(x + 8, y); c.lineTo(x, y + 8); c.lineTo(x - 8, y); c.closePath(); c.fill();
+      return;
+    }
+    case 'cushion': {
+      shadow(22, 20, 3, 4);
+      box(tint(m, -0.2), x - 22, y - 22, 44, 44, 13); box(m, x - 20, y - 21, 40, 40, 12); box(tint(m, 0.18), x - 14, y - 16, 28, 26, 9);
+      c.strokeStyle = tint(m, -0.2); c.lineWidth = 1.2;
+      for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(x, y - 1); c.lineTo(x + dx * 14, y - 1 + dy * 14); c.stroke(); }
+      oval(tint(m, -0.35), x, y - 1, 3, 3);
+      return;
+    }
+    case 'petbed': {
+      shadow(42, 31);
+      oval(tint(m, -0.3), x, y + 2, 40, 30); oval(m, x, y, 40, 29); oval(tint(m, -0.15), x, y + 3, 31, 21);
+      oval(tint(m, 0.6), x, y + 4, 29, 19); oval(tint(m, 0.75), x - 6, y + 1, 16, 9);
+      c.strokeStyle = tint(m, 0.35); c.lineWidth = 1.2; c.setLineDash([3, 3]); c.beginPath(); c.ellipse(x, y, 36, 25, 0, Math.PI * 1.05, Math.PI * 1.95); c.stroke(); c.setLineDash([]);
+      for (let i = 0; i < 5; i++) oval('#fff8', x - 18 + i * 9, y + 10 + (i % 2) * 3, 1.6, 1.6); // little paw-print dots
+      return;
+    }
+    case 'armchair': {
+      shadow(28, 26);
+      box(tint(m, -0.3), x - 27, y - 26, 54, 52, 10);
+      box(tint(m, -0.12), x - 27, y - 26, 54, 16, 9); // back
+      box(tint(m, -0.05), x - 27, y - 20, 13, 46, 7); box(tint(m, -0.05), x + 14, y - 20, 13, 46, 7); // arms
+      box(m, x - 14, y - 10, 28, 34, 6); box(tint(m, 0.2), x - 11, y - 7, 22, 12, 5);
+      c.fillStyle = tint(m, 0.5); c.save(); c.translate(x - 7, y - 10); c.rotate(-0.3); c.beginPath(); c.roundRect(-7, -6, 14, 12, 4); c.fill(); c.restore();
+      return;
+    }
+    case 'sofa': {
+      shadow(56, 28);
+      box(tint(m, -0.3), x - 54, y - 27, 108, 54, 11);
+      box(tint(m, -0.12), x - 54, y - 27, 108, 17, 10);
+      box(tint(m, -0.05), x - 54, y - 20, 15, 47, 8); box(tint(m, -0.05), x + 39, y - 20, 15, 47, 8);
+      box(m, x - 38, y - 10, 37, 35, 6); box(m, x + 1, y - 10, 37, 35, 6);
+      box(tint(m, 0.18), x - 35, y - 7, 31, 12, 5); box(tint(m, 0.18), x + 4, y - 7, 31, 12, 5);
+      for (const [px, a, k] of [[-30, -0.35, 0.5], [30, 0.35, 0.7]]) { c.fillStyle = tint(m, k); c.save(); c.translate(x + px, y - 9); c.rotate(a); c.beginPath(); c.roundRect(-8, -7, 16, 14, 4); c.fill(); c.restore(); }
+      return;
+    }
+    case 'coffeetable': {
+      shadow(36, 22);
+      box(tint(m, -0.35), x - 35, y - 20, 70, 42, 7); box(m, x - 34, y - 21, 68, 40, 6);
+      c.strokeStyle = tint(m, -0.12); c.lineWidth = 1;
+      for (let i = 1; i < 5; i++) { c.beginPath(); c.moveTo(x - 30, y - 21 + i * 8); c.bezierCurveTo(x - 10, y - 23 + i * 8, x + 10, y - 19 + i * 8, x + 30, y - 21 + i * 8); c.stroke(); }
+      c.save(); c.translate(x - 15, y + 2); c.rotate(0.25); box('#2e86c1', -10, -7, 20, 14, 2); box('#f4efe4', -9, -6, 1.5, 12, 0); box('#c0392b', -8, -8, 18, 4, 1); c.restore();
+      oval('#f4efe4', x + 16, y, 9, 9); oval('#e8dcc8', x + 16, y, 6.5, 6.5); oval('#f4efe4', x + 15, y - 1, 5, 5); oval('#7a4a22', x + 15, y - 1, 3.8, 3.8);
+      c.strokeStyle = '#f4efe4'; c.lineWidth = 2; c.beginPath(); c.arc(x + 21, y - 1, 2.5, -1.4, 1.4); c.stroke();
+      c.strokeStyle = '#ffffff99'; c.lineWidth = 1.5;
+      for (let i = 0; i < 2; i++) { const k = (time * 0.6 + i * 0.5) % 1, sx = x + 14 + i * 3; c.globalAlpha = 1 - k; c.beginPath(); c.moveTo(sx, y - 4 - k * 14); c.quadraticCurveTo(sx + 4 * Math.sin(time * 3 + i), y - 9 - k * 14, sx, y - 14 - k * 14); c.stroke(); }
+      c.globalAlpha = 1;
+      return;
+    }
+    case 'diningset': {
+      shadow(48, 44, 3, 4);
+      for (let i = 0; i < 4; i++) { // chairs tucked round the table
+        const a = i * Math.PI / 2 + Math.PI / 4, cx2 = x + Math.cos(a) * 38, cy2 = y + Math.sin(a) * 38;
+        c.save(); c.translate(cx2, cy2); c.rotate(a);
+        box(tint(m, -0.3), -10, -11, 20, 22, 4); box(tint(m, -0.1), -8, -9, 16, 18, 3); box(tint(m, -0.4), 7, -11, 6, 22, 3);
+        c.restore();
+      }
+      oval(tint(m, -0.35), x + 1, y + 2, 30, 30); oval(m, x, y, 30, 30); oval(tint(m, 0.15), x - 4, y - 4, 22, 22); oval(m, x, y, 20, 20);
+      for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, px = x + Math.cos(a) * 19, py = y + Math.sin(a) * 19; oval('#fdfdf8', px, py, 6.5, 6.5); oval('#e3e0d6', px, py, 4, 4); }
+      oval('#cfd8dc', x, y, 7, 7); oval('#d9534f', x - 2, y - 1, 3, 3); oval('#f2c14e', x + 2.5, y + 1, 2.6, 2.6); oval('#5aa95a', x + 1, y - 3, 2.4, 2.4); // fruit bowl
+      return;
+    }
+    case 'bathtub': {
+      shadow(48, 28);
+      box(tint(m, -0.25), x - 47, y - 26, 94, 54, 26); box(m, x - 47, y - 28, 94, 54, 26);
+      box('#f7f7f2', x - 41, y - 23, 82, 44, 21); box('#9fd6ef', x - 36, y - 18, 72, 34, 16);
+      c.fillStyle = '#ffffff55'; c.beginPath(); c.ellipse(x - 14, y - 8, 14, 3, -0.1, 0, 7); c.fill();
+      box('#d4af37', x + 36, y - 6, 9, 10, 3); box('#f1d36b', x + 31, y - 3, 8, 4, 2); // tap
+      const dx = Math.sin(time * 0.7) * 16, dy = Math.cos(time * 0.9) * 5; // rubber duck bobbing about
+      oval('#f7c62f', x + dx, y + dy, 6, 5); oval('#f7c62f', x + dx + 4, y + dy - 4, 3.5, 3.5); oval('#f08a24', x + dx + 7, y + dy - 4, 2, 1.2);
+      for (let i = 0; i < 9; i++) { const bx = x - 30 + r() * 60, by = y - 13 + r() * 24, br = 3 + r() * 4 + Math.sin(time * 2 + i) * 0.8; oval('#ffffffd8', bx, by, br, br); oval('#fff', bx - br * 0.3, by - br * 0.3, br * 0.3, br * 0.3); }
+      return;
+    }
+    case 'plant': {
+      shadow(16, 6, 2, 1);
+      for (let i = 0; i < 7; i++) { // big leaves fanning out of the pot, swaying a little
+        const a = -Math.PI / 2 + (i - 3) * 0.38 + Math.sin(time * 1.3 + i) * 0.04, L = 26 + r() * 12;
+        c.save(); c.translate(x, y - 22); c.rotate(a);
+        c.fillStyle = i % 2 ? '#3f8a3a' : '#4fa047'; c.beginPath(); c.ellipse(L * 0.55, 0, L * 0.55, 8, 0, 0, 7); c.fill();
+        c.strokeStyle = '#2f6a2c'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, 0); c.lineTo(L, 0); c.stroke();
+        c.restore();
+      }
+      c.fillStyle = m; c.beginPath(); c.moveTo(x - 14, y - 22); c.lineTo(x + 14, y - 22); c.lineTo(x + 10, y); c.lineTo(x - 10, y); c.closePath(); c.fill();
+      box(tint(m, 0.25), x - 16, y - 25, 32, 6, 2); box(tint(m, -0.2), x - 11, y - 12, 22, 3, 1);
+      return;
+    }
+    case 'floorlamp': {
+      if (dk > 0.05) { // a pool of light on the floor
+        const g = c.createRadialGradient(x, y, 4, x, y, 46); g.addColorStop(0, `rgba(255,226,150,${0.45 * dk})`); g.addColorStop(1, 'rgba(255,226,150,0)');
+        c.fillStyle = g; c.beginPath(); c.ellipse(x, y, 46, 18, 0, 0, 7); c.fill();
+      }
+      shadow(14, 5, 2, 1);
+      oval('#3a3a40', x, y, 12, 4); c.strokeStyle = '#4a4a52'; c.lineWidth = 3; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - 66); c.stroke();
+      oval(`rgba(255,${Math.round(220 + 20 * dk)},150,${0.5 + 0.5 * dk})`, x, y - 66, 12, 4);
+      c.fillStyle = m; c.beginPath(); c.moveTo(x - 11, y - 90); c.lineTo(x + 11, y - 90); c.lineTo(x + 18, y - 66); c.lineTo(x - 18, y - 66); c.closePath(); c.fill();
+      c.fillStyle = tint(m, 0.3); c.beginPath(); c.moveTo(x - 11, y - 90); c.lineTo(x - 3, y - 90); c.lineTo(x - 6, y - 66); c.lineTo(x - 18, y - 66); c.closePath(); c.fill();
+      box(tint(m, -0.25), x - 18, y - 68, 36, 3, 1);
+      return;
+    }
+    case 'dresser': {
+      shadow(32, 7, 3, 1);
+      box(tint(m, -0.35), x - 26, y - 4, 4, 5, 1); box(tint(m, -0.35), x + 22, y - 4, 4, 5, 1); // feet
+      box(tint(m, -0.25), x - 30, y - 50, 60, 47, 4); box(tint(m, 0.12), x - 32, y - 53, 64, 6, 2);
+      for (let i = 0; i < 3; i++) { box(m, x - 26, y - 45 + i * 14, 52, 12, 2); oval('#d4af37', x - 12, y - 39 + i * 14, 2.2, 2.2); oval('#d4af37', x + 12, y - 39 + i * 14, 2.2, 2.2); }
+      oval(tint(m, -0.25), x, y - 70, 15, 19); // mirror
+      const g = c.createLinearGradient(x - 12, y - 86, x + 12, y - 54); g.addColorStop(0, '#e8f4fb'); g.addColorStop(1, '#9cc4dc');
+      c.fillStyle = g; c.beginPath(); c.ellipse(x, y - 70, 12, 16, 0, 0, 7); c.fill();
+      c.strokeStyle = '#ffffffcc'; c.lineWidth = 2; c.beginPath(); c.moveTo(x - 6, y - 78); c.lineTo(x + 1, y - 82); c.stroke();
+      oval('#f29bb8', x + 22, y - 56, 4, 3); box('#7fa8c9', x - 26, y - 61, 7, 8, 2); // perfume and a little pot
+      return;
+    }
+    case 'bookshelf': {
+      shadow(30, 7, 3, 1);
+      box(tint(m, -0.2), x - 28, y - 80, 56, 80, 3); box(tint(m, -0.5), x - 24, y - 76, 48, 72, 1);
+      for (let s = 0; s < 3; s++) {
+        const by = y - 76 + s * 24 + 22; box(m, x - 26, by, 52, 3, 1);
+        let bx = x - 23;
+        while (bx < x + 20) {
+          const bw = 3 + Math.floor(r() * 4), bh = 12 + r() * 8;
+          if (r() < 0.12 && bx < x + 10) { c.save(); c.translate(bx, by); c.rotate(-0.35); box(BOOK_COLS[Math.floor(r() * 8)], 0, -bh, bw, bh, 1); c.restore(); bx += bh * 0.4 + bw; continue; } // one leaning over
+          box(BOOK_COLS[Math.floor(r() * 8)], bx, by - bh, bw, bh, 1); bx += bw + 0.6;
+        }
+      }
+      box(tint(m, 0.15), x - 30, y - 82, 60, 5, 2);
+      oval('#c0392b', x + 18, y - 87, 5, 5); oval('#3f8a3a', x + 15, y - 91, 4, 2.5); // an apple on top
+      return;
+    }
+    case 'clock': {
+      shadow(16, 5, 2, 1);
+      box(tint(m, -0.25), x - 15, y - 96, 30, 96, 3); box(m, x - 13, y - 94, 26, 92, 2);
+      c.fillStyle = tint(m, 0.1); c.beginPath(); c.moveTo(x - 17, y - 98); c.quadraticCurveTo(x, y - 116, x + 17, y - 98); c.closePath(); c.fill();
+      box(tint(m, -0.3), x - 17, y - 100, 34, 5, 2); box(tint(m, -0.3), x - 17, y - 5, 34, 5, 2);
+      const fy = y - 80; oval('#d4af37', x, fy, 11.5, 11.5); oval('#fbf6e9', x, fy, 10, 10);
+      c.fillStyle = '#333'; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; c.fillRect(x + Math.cos(a) * 8 - 0.6, fy + Math.sin(a) * 8 - 0.6, 1.2, 1.2); }
+      const now = new Date(), mn = now.getMinutes() + now.getSeconds() / 60, hr = (now.getHours() % 12) + mn / 60; // the real time
+      c.strokeStyle = '#222'; c.lineCap = 'round';
+      c.lineWidth = 1.8; c.beginPath(); c.moveTo(x, fy); c.lineTo(x + Math.sin(hr / 12 * Math.PI * 2) * 5, fy - Math.cos(hr / 12 * Math.PI * 2) * 5); c.stroke();
+      c.lineWidth = 1.2; c.beginPath(); c.moveTo(x, fy); c.lineTo(x + Math.sin(mn / 60 * Math.PI * 2) * 7.5, fy - Math.cos(mn / 60 * Math.PI * 2) * 7.5); c.stroke();
+      c.lineCap = 'butt';
+      box('#2a1e16', x - 8, y - 64, 16, 50, 3);
+      const sw = Math.sin(time * Math.PI) * 0.32, px = x + Math.sin(sw) * 30, py = y - 62 + Math.cos(sw) * 30;
+      c.strokeStyle = '#c9a43a'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y - 62); c.lineTo(px, py); c.stroke(); oval('#e6c14e', px, py, 5, 5);
+      return;
+    }
+    case 'tv': {
+      shadow(38, 7, 3, 1);
+      box(tint(m, -0.3), x - 36, y - 24, 72, 24, 3); box(m, x - 34, y - 22, 32, 20, 2); box(m, x + 2, y - 22, 32, 20, 2);
+      oval('#d4af37', x - 5, y - 12, 1.8, 1.8); oval('#d4af37', x + 5, y - 12, 1.8, 1.8);
+      box('#1e1e24', x - 4, y - 30, 8, 7, 1); box('#1e1e24', x - 36, y - 76, 72, 48, 6);
+      const sx = x - 32, sy = y - 72, sw = 64, sh = 40, hue = (time * 25) % 360;
+      c.save(); c.beginPath(); c.roundRect(sx, sy, sw, sh, 3); c.clip();
+      const g = c.createLinearGradient(sx, sy, sx, sy + sh); g.addColorStop(0, `hsl(${hue},70%,70%)`); g.addColorStop(1, `hsl(${(hue + 60) % 360},60%,55%)`);
+      c.fillStyle = g; c.fillRect(sx, sy, sw, sh);
+      box('#6ab04c', sx, sy + sh - 8, sw, 8, 0);
+      const tx = sx + ((time * 14) % (sw + 30)) - 15, ty = sy + sh - 11 + Math.abs(Math.sin(time * 5)) * -2; // a cartoon turtle strolls across
+      oval('#2d7a34', tx, ty, 8, 5.5); oval('#7cc46e', tx + 8, ty + 1, 3.2, 2.8); oval('#7cc46e', tx - 5, ty + 4, 2, 1.5); oval('#7cc46e', tx + 4, ty + 4, 2, 1.5);
+      oval('#fff', tx + 9, ty, 1, 1); oval('#ffe27a', sx + sw - 10, sy + 8, 5, 5);
+      c.fillStyle = '#ffffff22'; c.fillRect(sx, sy, sw, 4 + Math.sin(time * 9) * 1);
+      c.restore();
+      c.strokeStyle = '#555'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x - 6, y - 76); c.lineTo(x - 14, y - 90); c.moveTo(x + 6, y - 76); c.lineTo(x + 16, y - 88); c.stroke(); // bunny ears
+      return;
+    }
+    case 'kitchen': {
+      shadow(46, 7, 3, 1);
+      box(tint(m, -0.3), x - 44, y - 48, 88, 48, 3);
+      box('#3a3a40', x - 40, y - 42, 38, 38, 3); box('#151518', x - 35, y - 32, 28, 20, 3); // oven
+      oval(dk > 0.1 || Math.sin(time * 0.5) > 0 ? '#ff8a3a55' : '#ff8a3a22', x - 21, y - 22, 12, 8);
+      box('#cfcfd4', x - 34, y - 39, 26, 3, 1);
+      box(m, x + 2, y - 42, 19, 38, 2); box(m, x + 23, y - 42, 18, 38, 2); oval('#d4af37', x + 18, y - 24, 1.8, 1.8); oval('#d4af37', x + 26, y - 24, 1.8, 1.8);
+      box('#e8e4dc', x - 47, y - 53, 94, 7, 2);
+      oval('#333', x - 30, y - 54, 8, 2); oval('#333', x - 12, y - 54, 8, 2);
+      box('#8a8f99', x - 39, y - 66, 18, 12, 3); box('#a9aeb6', x - 41, y - 68, 22, 3, 1); oval('#555', x - 30, y - 70, 2.5, 1.5); // pot
+      c.strokeStyle = '#ffffffaa'; c.lineWidth = 2;
+      for (let i = 0; i < 3; i++) { const k = (time * 0.5 + i / 3) % 1, sx2 = x - 34 + i * 4; c.globalAlpha = (1 - k) * 0.8; c.beginPath(); c.moveTo(sx2, y - 72 - k * 18); c.quadraticCurveTo(sx2 + 5 * Math.sin(time * 2 + i), y - 78 - k * 18, sx2, y - 84 - k * 18); c.stroke(); }
+      c.globalAlpha = 1;
+      box('#c0392b', x - 8, y - 61, 14, 8, 3); box('#f4efe4', x + 14, y - 66, 10, 13, 2); oval('#5aa95a', x + 19, y - 68, 5, 3); // pan and a herb pot
+      return;
+    }
+    case 'fireplace': {
+      shadow(46, 8, 3, 1);
+      box(tint(m, -0.2), x - 42, y - 72, 84, 72, 2);
+      c.strokeStyle = tint(m, -0.35); c.lineWidth = 1;
+      for (let i = 1; i < 9; i++) { const by = y - 72 + i * 8; c.beginPath(); c.moveTo(x - 42, by); c.lineTo(x + 42, by); c.stroke(); for (let bx = x - 42 + (i % 2 ? 7 : 0); bx < x + 42; bx += 14) { c.beginPath(); c.moveTo(bx, by - 8); c.lineTo(bx, by); c.stroke(); } }
+      box('#5a3a20', x - 48, y - 78, 96, 9, 2); box('#b07a48', x - 48, y - 80, 96, 6, 2); // mantel shelf
+      c.fillStyle = '#20150e'; c.beginPath(); c.moveTo(x - 25, y); c.lineTo(x - 25, y - 32); c.quadraticCurveTo(x, y - 52, x + 25, y - 32); c.lineTo(x + 25, y); c.closePath(); c.fill();
+      box('#5a3a22', x - 17, y - 8, 34, 6, 3); box('#6b4a2a', x - 14, y - 12, 28, 6, 3);
+      const g = c.createRadialGradient(x, y - 12, 2, x, y - 16, 30); g.addColorStop(0, `rgba(255,170,60,${0.5 + 0.1 * Math.sin(time * 9)})`); g.addColorStop(1, 'rgba(255,120,40,0)');
+      c.fillStyle = g; c.fillRect(x - 25, y - 46, 50, 46);
+      for (const [fx, fh, col, sp] of [[-9, 20, '#ff7a1a', 7], [8, 18, '#ff7a1a', 8.5], [0, 26, '#ffa733', 6], [-3, 14, '#ffe27a', 10], [4, 12, '#ffe27a', 11]]) {
+        const h = fh * (0.85 + 0.15 * Math.sin(time * sp + fx)), lean = Math.sin(time * sp * 0.7 + fx) * 3;
+        c.fillStyle = col; c.beginPath(); c.moveTo(x + fx - 6, y - 10); c.quadraticCurveTo(x + fx - 7, y - 10 - h * 0.6, x + fx + lean, y - 10 - h); c.quadraticCurveTo(x + fx + 7, y - 10 - h * 0.6, x + fx + 6, y - 10); c.closePath(); c.fill();
+      }
+      box('#f4efe4', x - 34, y - 90, 5, 12, 1); oval(`rgba(255,200,80,${0.8 + 0.2 * Math.sin(time * 12)})`, x - 31.5, y - 93, 2, 3.5); // candle
+      box('#d4af37', x + 14, y - 96, 18, 18, 2); box('#9fd6ef', x + 16, y - 94, 14, 14, 1); oval('#2d7a34', x + 23, y - 86, 4, 3); oval('#7cc46e', x + 27, y - 86, 1.8, 1.6); // turtle portrait
+      return;
+    }
   }
 }
 
@@ -3894,14 +4485,14 @@ cv.addEventListener('wheel', e => { // desktop zoom
 const nameOf = o => o === bowl ? BOWLS[up.bowl].name : o.kind === 'feeder' ? FEEDERS[up.feeder].name
   : o.kind === 'deco' ? DECOS[o.type].name : (AUTO[o.kind] || STRUCTS[o.kind] || ROCKS[o.kind] || WILD[o.kind]).name;
 const HIT = { pond: 100, log: 75, hut: HUT.r, garden: 55, mud: 60, slide: 75, mirror: 32, lamp: 30, feeder: 30, deco: 24, mossbed: 70, fog: 30, cave: 120, birdfeeder: 28, bughotel: 28 };
-const hitR = o => (o === bowl ? bowl.r : ROCKS[o.kind] ? rockDims(o).rx * 0.85 : o.kind === 'garden' ? gardenCols() * SLOT / 2 + 10 : (HIT[o.kind] || 30) * sizeK(o.kind));
+const hitR = o => (o === bowl ? bowl.r : o.kind === 'deco' && DECOS[o.type]?.hit ? DECOS[o.type].hit : ROCKS[o.kind] ? rockDims(o).rx * 0.85 : o.kind === 'garden' ? gardenCols() * SLOT / 2 + 10 : (HIT[o.kind] || 30) * sizeK(o.kind));
 const movables = () => [bowl, ...objs, ...(up.farm?.hives || [])]; // beehives can be dragged too
-const doneBtn = document.getElementById('arrange-done'), rotBtn = document.getElementById('arrange-rot');
+const doneBtn = document.getElementById('arrange-done'), rotBtn = document.getElementById('arrange-rot'), colBtn = document.getElementById('arrange-col');
 let lastGrab = null; // the thing the ⟳ button turns
-const canSpin = o => o && objs.includes(o) && !(o.kind === 'deco' && DECOS[o.type].canopy);
+const canSpin = o => o && objs.includes(o) && !standsUp(o);
 const knob = o => wld(o, hitR(o) + 26, 0); // drag this handle to turn freely
 function spun(o, f) { // draw o turned by its saved rotation
-  if (!o.rot) return f();
+  if (!o.rot || standsUp(o)) return f();
   ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rot); ctx.translate(-o.x, -o.y); f(); ctx.restore();
 }
 function spinGrab() {
@@ -3909,12 +4500,19 @@ function spinGrab() {
   lastGrab.rot = ((lastGrab.rot || 0) + Math.PI / 4) % (Math.PI * 2); emit(lastGrab.x, lastGrab.y, 'sparkle', 4); buzz(8);
 }
 rotBtn.onclick = spinGrab;
-addEventListener('keydown', e => { if (arranging && (e.key === 'r' || e.key === 'R')) spinGrab(); });
-function startArrange() {
-  arranging = true; placing = null; shop.hidden = true; doneBtn.hidden = rotBtn.hidden = false; lastGrab = null;
-  say('Drag things to move them · drag the ◯ handle (or ⟳ / R) to turn them · tap a decoration to remove it', 4500);
+function recolorGrab() { // next colour for the piece of furniture you last touched
+  const d = lastGrab && objs.includes(lastGrab) && lastGrab.kind === 'deco' && DECOS[lastGrab.type]?.furn;
+  if (!d) return say('Drag a piece of furniture first, then tap 🎨 to change its colour', 2500);
+  lastGrab.col = (furnIdx(lastGrab) + 1) % FURN_PAL[d].length;
+  emit(lastGrab.x, lastGrab.y, 'sparkle', 6); buzz(8);
 }
-function endArrange() { if (!arranging) return; arranging = false; doneBtn.hidden = rotBtn.hidden = true; save(); }
+colBtn.onclick = recolorGrab;
+addEventListener('keydown', e => { if (arranging && (e.key === 'r' || e.key === 'R')) spinGrab(); if (arranging && (e.key === 'c' || e.key === 'C')) recolorGrab(); });
+function startArrange() {
+  arranging = true; placing = null; shop.hidden = true; doneBtn.hidden = rotBtn.hidden = colBtn.hidden = false; lastGrab = null;
+  say('Drag things to move them · drag the ◯ handle (or ⟳ / R) to turn them · 🎨 recolours furniture · tap a decoration to remove it', 4500);
+}
+function endArrange() { if (!arranging) return; arranging = false; doneBtn.hidden = rotBtn.hidden = colBtn.hidden = true; save(); }
 doneBtn.onclick = endArrange;
 function wash(t) {
   if (t.mud > 0) job('wash');
@@ -4078,8 +4676,9 @@ stageEl.addEventListener('click', () => {
   document.getElementById('m-challenge').hidden = !!visit;
   const vb = document.getElementById('m-vet');
   vb.hidden = !up.vet; vb.textContent = `💊 Use vet kit (${up.vet} left)`;
-  if (sel.guest) for (const id of ['m-rename', 'm-vet', 'm-move', 'm-gift', 'm-challenge', 'm-release']) document.getElementById(id).hidden = true; // a friend's turtle: look only
+  if (sel.guest) for (const id of ['m-rename', 'm-dress', 'm-vet', 'm-move', 'm-gift', 'm-challenge', 'm-release']) document.getElementById(id).hidden = true; // a friend's turtle: look only
   document.getElementById('m-rename').hidden = !!sel.guest; document.getElementById('m-release').hidden = !!sel.guest;
+  document.getElementById('m-dress').hidden = !!sel.guest;
   document.getElementById('m-close').textContent = sel.guest ? 'Close' : 'Cancel';
   menu.hidden = false;
   focusTurtle(sel);
@@ -4128,6 +4727,39 @@ document.getElementById('m-rename').onclick = () => {
   const t = sel;
   askName(`Rename ${t.name}`, t.name, n => { t.name = n; save(); });
 };
+// ---------- dress up: each turtle buys its own accessories, then wears one per slot ----------
+const dressEl = document.getElementById('dress');
+let dressFor = null, dressSlot = 'hat';
+function openDress(t, slot = dressSlot) {
+  dressFor = t; dressSlot = slot;
+  const worn = accOn(t, slot), mine = t.closet;
+  dressEl.querySelector('.title').innerHTML = `${turtleThumb(t, 56)}<span>Dress up ${esc(t.name)}</span>`;
+  dressEl.querySelector('.stars').textContent = `⭐ ${stars} · ${mine.length ? `${t.name} owns ${mine.length} thing${mine.length > 1 ? 's' : ''}` : 'Everything bought here is just for ' + t.name}`;
+  dressEl.querySelector('.tabs').innerHTML = Object.entries(ACC_SLOTS).map(([k, [ic, name]]) =>
+    `<button class="tab ${k === slot ? 'on' : ''}" data-slot="${k}">${accOn(t, k) ? ACCS[accOn(t, k)].icon : ic}<span>${name}</span></button>`).join('');
+  dressEl.querySelector('.list').innerHTML = `<button class="item ${worn ? '' : 'on'}" data-k=""><span class="ic">🚫</span><b>Nothing</b><small>${worn ? 'Take it off' : 'Wearing'}</small></button>`
+    + Object.entries(ACCS).filter(([, a]) => a.slot === slot).map(([k, a]) => {
+      const owned = mine.includes(k), on = worn === k;
+      return `<button class="item ${on ? 'on' : ''} ${owned ? '' : 'locked'}" data-k="${k}" ${!owned && stars < a.cost ? 'disabled' : ''}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${on ? 'Wearing' : owned ? 'Put on' : `⭐ ${a.cost}`}</small></button>`;
+    }).join('');
+  dressEl.hidden = false;
+}
+dressEl.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b && dressFor) openDress(dressFor, b.dataset.slot); });
+dressEl.querySelector('.list').addEventListener('click', e => {
+  const b = e.target.closest('.item'), t = dressFor;
+  if (!b || b.disabled || !t) return;
+  const k = b.dataset.k, a = ACCS[k];
+  if (a && !t.closet.includes(k)) {
+    if (stars < a.cost) return;
+    stars -= a.cost; t.closet.push(k); snd.play('buy'); buzz([20, 40, 20]); renderPills();
+  }
+  if (a) t.acc[dressSlot] = k; else delete t.acc[dressSlot];
+  if (a) { emit(t.x, t.y - t.S, 'sparkle', 10); t.petT = 0.45; say(`${a.icon} ${t.name} looks great in the ${a.name.toLowerCase()}!`, 2200); }
+  save(); openDress(t);
+});
+dressEl.querySelector('.close').onclick = () => { dressEl.hidden = true; };
+dressEl.addEventListener('click', e => { if (e.target === dressEl) dressEl.hidden = true; });
+document.getElementById('m-dress').onclick = () => { menu.hidden = true; openDress(sel); };
 document.getElementById('m-move').onclick = () => {
   menu.hidden = true;
   if (turtles.length < 2) return say('A yard needs at least one turtle. Adopt another one first!', 3000);
@@ -4219,9 +4851,15 @@ function buildShop() {
   }
   rows.push({ sec: '🌷 Decorations' });
   for (const [k, dd] of Object.entries(DECOS)) {
-    if (dd.reward || dd.wild) continue; // earned from the collection book / sold under Wildlife
+    if (dd.reward || dd.wild || dd.furn) continue; // earned from the collection book / sold under Wildlife / Furniture
     const n = objs.filter(o => o.kind === 'deco' && o.type === k).length;
     rows.push({ icon: dd.icon, name: dd.name, desc: (dd.desc ? dd.desc + ' ' : '') + (HATCH_BOOST[k] ? boostText(HATCH_BOOST[k]) + '. ' : '') + (dd.light ? 'Glows at night. ' : '') + (n ? `You have ${n}.` : 'Buy as many as you like.'), cost: dd.cost + (dd.step || 0) * n, buy: () => { const o = newObj('deco'); o.type = k; o.seed = Math.random(); startPlacing(o); } });
+  }
+  rows.push({ sec: '🛋️ Furniture' });
+  for (const [k, dd] of Object.entries(FURN)) {
+    const n = decoN(k), nc = FURN_PAL[dd.furn].length;
+    rows.push({ icon: dd.icon, name: dd.name, desc: `${dd.desc} ${dd.light ? 'Glows at night. ' : ''}${nc} colours: tap 🎨 while arranging.${n ? ` You have ${n}.` : ''}`, cost: dd.cost,
+      buy: () => { const o = newObj('deco'); o.type = k; o.seed = Math.random(); o.col = Math.floor(Math.random() * nc); startPlacing(o); } });
   }
   wildShopRows(rows);
   return rows;
@@ -4325,7 +4963,7 @@ let visit = null; // looking at a friend's yard: { host, pending, t0, home (your
 const friendsEl = document.getElementById('friends'), friendsBtn = document.getElementById('friends-btn');
 const netWanted = () => !!RELAY_URL && !document.hidden && (friends.length > 0 || !!localStorage.getItem(INVITE_KEY) || !friendsEl.hidden || !!net.code || net.guests.size > 0 || !!visit || !!net.knocking);
 function netStart() {
-  if (LAB || !netWanted() || net.ws) return; // the lab never goes online (it has no real yard to show friends)
+  if (LAB || TRAILER || !netWanted() || net.ws) return; // the lab never goes online (it has no real yard to show friends)
   clearTimeout(net.timer);
   let ws;
   try { ws = new WebSocket(`${RELAY_URL}/ws?id=${deviceId()}`); } catch { return netRetry(); }
@@ -4746,7 +5384,7 @@ function yardWorth(y) {
     if (o.kind === 'deco') { const d = DECOS[o.type]; if (!d) continue; const n = seen[o.type] = (seen[o.type] || 0) + 1; w += d.reward ? REWARD_WORTH : d.cost + (d.step || 0) * (n - 1); }
     else w += (STRUCTS[o.kind] || ROCKS[o.kind] || (o.kind === 'lamp' ? AUTO.lamp : null))?.cost || 0; // feeder, garden and wildlife: counted with their upgrades
   }
-  (y.turtles || []).forEach((t, i) => { w += (i ? Math.round(25 * i ** 1.6 / 5) * 5 : 0) + MORPH_WORTH[morphInfo(t).rarity]; });
+  (y.turtles || []).forEach((t, i) => { w += (i ? Math.round(25 * i ** 1.6 / 5) * 5 : 0) + MORPH_WORTH[morphInfo(t).rarity] + closetWorth(t); });
   return w;
 }
 function gameWorth() {
@@ -5273,7 +5911,10 @@ function frameBody(now) {
   if (slide && inView(slide, SLIDE.len, v)) spun(slide, () => drawSlide(slide));
   if (garden && inView(garden, 100, v)) spun(garden, () => drawGarden(garden, nowMs));
   drawFarm(v, time);
-  for (const o of objs) if (o.kind === 'deco' && !DECOS[o.type].tall && !DECOS[o.type].canopy && inView(o, 40, v)) spun(o, () => drawDeco(o, time, dk));
+  for (const under of [true, false]) for (const o of objs) { // rugs first, so furniture sits on them
+    const d = o.kind === 'deco' && DECOS[o.type];
+    if (d && !d.tall && !d.canopy && !!d.under === under && inView(o, Math.max(40, (d.hit || 0) + 20), v)) spun(o, () => drawDeco(o, time, dk));
+  }
   for (const p of poops) if (inView(p, 30, v)) drawPoop(p, time);
   for (const f of foods) if (inView(f, 30, v)) drawFoodItem(f);
   if (!visit) drawLoot(time, v); // your finds aren't in your friend's yard
@@ -5281,7 +5922,7 @@ function frameBody(now) {
   drawMarker(time);
   // turtles, crabs, toy, bowl, feeder, mirror and tall decorations back-to-front so overlaps look right
   const order = [...turtles.filter(t => !t.off), ...(feeder ? [feeder] : []), ...balls, ...(mirror ? [mirror] : []),
-    ...crabs.filter(c => inView(c, 20, v)), ...objs.filter(o => (WILD[o.kind] || (o.kind === 'deco' && DECOS[o.type].tall)) && inView(o, 60, v))].sort((a, b) => a.y - b.y);
+    ...crabs.filter(c => inView(c, 20, v)), ...objs.filter(o => (WILD[o.kind] || (o.kind === 'deco' && DECOS[o.type].tall)) && inView(o, o.kind === 'deco' && DECOS[o.type].furn ? 110 : 60, v))].sort((a, b) => a.y - b.y);
   for (const o of order) {
     if (balls.includes(o)) withBall(o, drawBall);
     else if (o === feeder) spun(o, () => drawFeeder(o, time));
@@ -5327,7 +5968,7 @@ function frameBody(now) {
 
 if (LAB) import('./lab.js').then(m => m.start({
   cv, ctx, makeTurtle, use, resetFeet, updateFeet, drawTurtle, sizeFor, stageOf, morphInfo, personality, randomName, randomTint, rollMorph, randomTraits,
-  MORPHS, TRAITS, KEEP, get T() { return T; },
+  MORPHS, TRAITS, KEEP, ACCS, ACC_SLOTS, get T() { return T; },
   addToWild: t => { // the lab never saves, so write straight into the stored game
     let d = null; try { d = JSON.parse(localStorage.getItem(SAVE3)); } catch { }
     if (!d?.yards) return false;
@@ -5351,7 +5992,7 @@ else {
   use(sel);
   if (info.away > 90) showAway(simulateAway(info.away));
   if (info.newStars) setTimeout(() => say('New: collect ⭐ by caring for your turtles. Tap ⭐ to shop!', 4000), 800);
-  dailyBonus();
+  if (!TRAILER) dailyBonus();
   renderPills();
   ensurePlots(); syncCrabs();
   addEventListener('resize', resize);
@@ -5362,12 +6003,31 @@ else {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (visit) goHome(); hiddenAt = Date.now(); save(); snd.pause(); netStop(); return; }
     snd.resume(); netStart();
-    if (hiddenAt === null) return;
+    if (hiddenAt === null || TRAILER) return;
     const away = (Date.now() - hiddenAt) / 1000;
     hiddenAt = null; last = performance.now();
     if (away > 90) { graceT = GRACE_SECS; showAway(simulateAway(away)); dailyBonus(); save(); }
   });
   window.turtle = { get turtles() { return turtles; }, get sel() { return sel; }, get ball() { return ball; }, get foods() { return foods; }, get poops() { return poops; }, bowl, grow: a => { use(sel); grow(a); }, simulateAway: secs => showAway(simulateAway(secs)), endGrace: () => { graceT = 0; }, addStars: n => { stars += n; }, cam, get up() { return up; }, get objs() { return objs; }, get crabs() { return crabs; }, get plots() { return plots; }, setHour: h => { hourOverride = h; }, get yards() { return yards; }, get yardIdx() { return yardIdx; }, switchYard: i => switchYard(i), hatchOdds: () => hatchOdds(), rollMorph: () => rollMorph() };
+  if (TRAILER) import('./trailer.js').then(m => m.start({
+    makeTurtle, packTurtle, use, resetFeet, sizeFor, pickTint, randomName, announceMorph, emit, say, snd, clampCam, resize, renderPills,
+    MORPHS, YARDS, CROPS, ROCKS, STRUCTS, DECOS, TOYS, TILE, MAX_TURTLES,
+    get base() { return base; }, get YW() { return YW; }, get YH() { return YH; }, get turtles() { return turtles; }, get sel() { return sel; },
+    get up() { return up; }, get objs() { return objs; }, get poops() { return poops; }, get balls() { return balls; }, get yards() { return yards; }, get yardIdx() { return yardIdx; }, cam,
+    setClean: on => { cleanView = on; document.body.classList.toggle('trailer-clean', on); resize(); },
+    setHour: h => { hourOverride = h; },
+    setPicked: v => { picked = v; }, // false = no name tag under the selected turtle
+    loadWorld: (list, idx, shared) => { // replace every yard with the scene's, then show yard idx
+      Object.assign(up, shared || {});
+      yards = list; yardIdx = idx;
+      setYardState(yards[idx]); resetYardRuntime(); applyYard(); clampCam(); syncCrabs(); ensurePlots();
+      for (const t of turtles) { use(t); resetFeet(); }
+      use(sel); graceT = GRACE_SECS; renderPills();
+    },
+    switchYard: i => switchYard(i),
+    throwToy: (k, x, y) => { const keep = up.toy; up.toy = k; const b = makeBall(x, y); up.toy = keep; return b; },
+    addTurtle: t => { if (turtles.length >= MAX_TURTLES) return false; turtles.push(t); use(t); resetFeet(); use(sel); return true; },
+  }));
   requestAnimationFrame(frame);
 }
 

@@ -776,6 +776,13 @@
       font-size: 16px; font-weight: 700; box-shadow: 0 4px 14px #0006;
     }
 
+    #arrange-col {
+      position: fixed; right: calc(50% + 120px); bottom: calc(env(safe-area-inset-bottom) + 96px);
+      border: 0; border-radius: 16px; padding: 10px 14px; background: #5d8a3a; color: #fff;
+      font-size: 16px; font-weight: 700; box-shadow: 0 4px 14px #0006;
+    }
+
+    #arrange-col[hidden],
     #arrange-rot[hidden],
     #arrange-done[hidden] {
       display: none;
@@ -1057,6 +1064,136 @@
 
     #menu button:disabled {
       opacity: .4;
+    }
+
+    #dress {
+      position: fixed;
+      inset: 0;
+      background: #0006;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 9;
+    }
+
+    #dress[hidden] {
+      display: none;
+    }
+
+    #dress .card {
+      width: min(400px, 94vw);
+      max-height: 80vh;
+      margin-bottom: calc(env(safe-area-inset-bottom) + 16px);
+      background: #fbf6e8;
+      border-radius: 20px;
+      padding: 14px;
+      display: grid;
+      grid-template-rows: auto auto auto 1fr auto;
+      gap: 8px;
+    }
+
+    #dress .title {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-weight: 700;
+      color: #2c3320;
+    }
+
+    #dress .stars {
+      text-align: center;
+      color: #6b6a55;
+      font-size: 13px;
+      margin-top: -8px;
+    }
+
+    #dress .tabs {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    #dress .tab {
+      display: grid;
+      justify-items: center;
+      border: 0;
+      border-radius: 12px;
+      padding: 6px 2px;
+      background: #ece4cb;
+      color: #6b6a55;
+      font: inherit;
+      font-size: 20px;
+    }
+
+    #dress .tab span {
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    #dress .tab.on {
+      background: #5d8a3a;
+      color: #fff;
+    }
+
+    #dress .list {
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      align-content: start;
+    }
+
+    #dress .item {
+      display: grid;
+      justify-items: center;
+      gap: 2px;
+      border: 2px solid transparent;
+      border-radius: 14px;
+      padding: 8px 4px;
+      background: #f1ead3;
+      color: #2c3320;
+      font: inherit;
+    }
+
+    #dress .item .ic {
+      height: 48px;
+      display: grid;
+      place-items: center;
+      font-size: 30px;
+    }
+
+    #dress .item b {
+      font-size: 13px;
+    }
+
+    #dress .item small {
+      font-size: 12px;
+      color: #6b6a55;
+    }
+
+    #dress .item.on {
+      border-color: #5d8a3a;
+      background: #e4f0d4;
+    }
+
+    #dress .item.locked small {
+      color: #b07a12;
+      font-weight: 600;
+    }
+
+    #dress .item:disabled {
+      opacity: .45;
+    }
+
+    #dress .close {
+      border: 0;
+      border-radius: 14px;
+      padding: 12px;
+      font-size: 16px;
+      font-weight: 600;
+      background: #e9e1c8;
+      color: #2c3320;
     }
 
     #roster {
@@ -1687,6 +1824,7 @@ body.visiting #paintbar {
   </div>
   <button id="arrange-done" hidden>✓ Done arranging</button>
   <button id="arrange-rot" hidden title="Rotate (R)">⟳</button>
+  <button id="arrange-col" hidden title="Change furniture colour (C)">🎨</button>
   <div id="wild" hidden>
     <canvas id="wild-c"></canvas>
     <div id="wild-top"><button id="wild-close">← Home</button><span id="wild-nets"></span></div>
@@ -1708,6 +1846,7 @@ body.visiting #paintbar {
       <div class="mood"></div>
       <div class="traits"></div>
       <button id="m-rename">✏️ Rename</button>
+      <button id="m-dress">👗 Dress up</button>
       <button id="m-vet" hidden>💊 Use vet kit</button>
       <button id="m-move">🚚 Move to another yard</button>
       <button id="m-gift" hidden>🎁 Give to a friend</button>
@@ -1721,6 +1860,15 @@ body.visiting #paintbar {
       <div class="title"></div>
       <div class="list"></div>
       <button class="close">Close</button>
+    </div>
+  </div>
+  <div id="dress" hidden>
+    <div class="card">
+      <div class="title"></div>
+      <div class="stars"></div>
+      <div class="tabs"></div>
+      <div class="list"></div>
+      <button class="close">Done</button>
     </div>
   </div>
   <div id="namer" hidden>

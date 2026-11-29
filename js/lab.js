@@ -26,7 +26,7 @@ body.lab > *:not(#c):not(#lab-stage):not(#lab) { display: none !important; }
 `;
 
 export function start(api) {
-  const { cv, ctx, makeTurtle, use, resetFeet, updateFeet, drawTurtle, sizeFor, stageOf, morphInfo, personality, MORPHS, TRAITS, KEEP } = api;
+  const { cv, ctx, makeTurtle, use, resetFeet, updateFeet, drawTurtle, sizeFor, stageOf, morphInfo, personality, MORPHS, TRAITS, KEEP, ACCS, ACC_SLOTS } = api;
   document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`);
   document.body.classList.add('lab');
   document.title = 'Turtle lab';
@@ -63,6 +63,8 @@ export function start(api) {
       range('chub', 'Chubby', 0, 1, 0.01, 0, pct),
       range('mud', 'Mud', 0, 1, 0.01, 0, pct),
     ]],
+    ['Accessories', true, Object.entries(ACC_SLOTS).map(([slot, [ic, name]]) =>
+      pick('acc_' + slot, `${ic} ${name}`, [['', 'none'], ...Object.entries(ACCS).filter(([, a]) => a.slot === slot).map(([k, a]) => [k, `${a.icon} ${a.name}`])], ''))],
     ['Pose & motion', true, [
       range('angle', 'Heading', -180, 180, 1, 0, deg),
       range('speed', 'Walk speed', 0, 80, 1, 0),
@@ -142,6 +144,7 @@ export function start(api) {
     t.tint = { shell: v.shell, skin: v.skin, light: v.light };
     t.morph = { color: v.color, pattern: v.pattern, spikes: v.spikes };
     t.chub = v.chub; t.mud = v.mud;
+    t.acc = Object.fromEntries(Object.keys(ACC_SLOTS).filter(k => v['acc_' + k]).map(k => [k, v['acc_' + k]])); t.closet = Object.values(t.acc);
     t.headExt = v.headExt;
     for (const k of Object.keys(t.st)) if ('st_' + k in v) t.st[k] = v['st_' + k];
     for (const tr of TRAITS) t.traits[tr.k] = v['tr_' + tr.k];
