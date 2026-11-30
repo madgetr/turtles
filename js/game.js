@@ -4594,7 +4594,7 @@ yardTools.querySelectorAll('button').forEach(b => b.addEventListener('click', ()
   }
   if (b.dataset.mode === 'food' && mode === 'food') { // tap Feed again: lettuce <-> berries
     foodType = foodType === 'lettuce' ? 'berry' : 'lettuce';
-    b.innerHTML = foodType === 'berry' ? '🍓<span>Berry</span>' : '🥬<span>Feed</span>';
+    b.innerHTML = foodType === 'berry' ? '🍓<span>Feed</span>' : '🥬<span>Feed</span>';
     return say(foodType === 'berry' ? 'Berries 🍓 sweet treats, but too many make a chubby turtle' : 'Lettuce 🥬 healthy everyday food', 2600);
   }
   endPaint();
