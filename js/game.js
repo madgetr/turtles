@@ -2984,7 +2984,7 @@ const ITEMS = {};
 for (const s of SETS) for (const [id, icon, name, fact, rar] of s.items) ITEMS[id] = { id, icon, name, fact, rar, set: s.k };
 const RARITY = { 1: 'Common', 2: 'Uncommon', 3: 'Rare' };
 const DROP_EVERY = 3 * 3600e3, MAX_DROPS = 3, MILESTONES = { 7: 50, 30: 200, 100: 500 };
-let loot = { last: 0, treasures: [], found: {}, sets: [], visits: 0, day: '', gift: null, jobs: null, powers: {}, boostUntil: 0, parcels: [], mailSeen: [] };
+let loot = { last: 0, treasures: [], found: {}, sets: [], visits: 0, day: '', gift: null, jobs: null, powers: {}, boostUntil: 0, parcels: [], mailSeen: [], starsOut: [] };
 let pendingReward = null;
 
 // Most finds only turn up once the yard has the right thing from the shop in it. The game never says which:
@@ -3120,7 +3120,7 @@ function drawLoot(time, v) {
   for (const pc of loot.parcels) { // care packages from friends, with who sent them
     if (pc.x === undefined) placeParcel(pc);
     if (!inView(pc, 60, v)) continue;
-    const P = PKG[pc.tier || 0], gs = Math.max(34, 24 / cam.z) * P.size, hop = Math.abs(Math.sin(time * 2.6 + pc.x)) * gs * 0.15;
+    const P = pc.stars ? STAR_BOX : PKG[pc.tier || 0], gs = Math.max(34, 24 / cam.z) * P.size, hop = Math.abs(Math.sin(time * 2.6 + pc.x)) * gs * 0.15;
     if (P.glow) { // big and grand boxes shine so they're easy to spot
       const pulse = 0.5 + 0.5 * Math.sin(time * 3 + pc.x), gr = gs * (0.9 + 0.25 * pulse) * P.glow;
       const glow = c.createRadialGradient(pc.x, pc.y, 0, pc.x, pc.y, gr);
@@ -3129,6 +3129,7 @@ function drawLoot(time, v) {
     }
     c.fillStyle = '#0003'; c.beginPath(); c.ellipse(pc.x, pc.y + gs * 0.35, gs * 0.45 * (1 - hop / gs), gs * 0.15, 0, 0, 7); c.fill();
     drawEmoji(c, '📦', pc.x, pc.y - hop, gs);
+    if (pc.stars) drawEmoji(c, '⭐', pc.x, pc.y - hop - gs * 0.55, gs * 0.6);
     if (P.glow > 1) drawEmoji(c, '✨', pc.x + gs * 0.4, pc.y - hop - gs * 0.4, gs * 0.45);
     const sp = textSprite(`${P.tag}from ${pc.name}`, '700 24px system-ui, sans-serif', '#fff', '#0009', 6), k = Math.max(11, 9 / cam.z) / 24; // one sprite, scaled with the zoom
     c.drawImage(sp.cv, pc.x - sp.w * k / 2, pc.y + gs * 0.72 - sp.h * k / 2, sp.w * k, sp.h * k);
@@ -4623,11 +4624,21 @@ function adopt() {
 const namer = document.getElementById('namer'), namerIn = namer.querySelector('input');
 let namerDone = null;
 function askName(title, current, done, max = 14) {
-  setNamerMode(false);
+  setNamerMode(false); namerIn.inputMode = 'text'; namerIn.placeholder = '';
   namer.querySelector('.title').textContent = title;
   namerIn.maxLength = max; namerIn.value = current; namerDone = n => done((n || '').trim().slice(0, max) || current);
   namer.hidden = false;
   setTimeout(() => { namerIn.focus(); namerIn.select(); }, 50);
+}
+function askAmount(title, max, done) { // a whole number from 1 to max; left blank = never mind
+  askName(title, '', s => {
+    if (!s) return;
+    const n = Number(s.replace(/[\s,]/g, ''));
+    if (!Number.isInteger(n) || n < 1) return say('⭐ Type a whole number, like 25', 2500);
+    if (n > max) return say(`You only have ⭐ ${max.toLocaleString()} to send`, 2500);
+    done(n);
+  }, 12);
+  namerIn.inputMode = 'numeric'; namerIn.placeholder = `1 to ${max.toLocaleString()}`;
 }
 function closeNamer(ok) {
   if (namer.hidden) return;
@@ -4961,14 +4972,14 @@ function addFriend(id, name) {
 const net = { ws: null, up: false, tries: 0, timer: 0, online: new Set(), code: null, codeExp: 0, guests: new Set(), knocking: null, gift: null, sending: null };
 let visit = null; // looking at a friend's yard: { host, pending, t0, home (your packed yard), picked, yi, groundStr }
 const friendsEl = document.getElementById('friends'), friendsBtn = document.getElementById('friends-btn');
-const netWanted = () => !!RELAY_URL && !document.hidden && (friends.length > 0 || !!localStorage.getItem(INVITE_KEY) || !friendsEl.hidden || !!net.code || net.guests.size > 0 || !!visit || !!net.knocking);
+const netWanted = () => !!RELAY_URL && !document.hidden && (friends.length > 0 || loot.starsOut.length > 0 || !!localStorage.getItem(INVITE_KEY) || !friendsEl.hidden || !!net.code || net.guests.size > 0 || !!visit || !!net.knocking);
 function netStart() {
   if (LAB || TRAILER || !netWanted() || net.ws) return; // the lab never goes online (it has no real yard to show friends)
   clearTimeout(net.timer);
   let ws;
   try { ws = new WebSocket(`${RELAY_URL}/ws?id=${deviceId()}`); } catch { return netRetry(); }
   net.ws = ws;
-  ws.onopen = () => { if (net.ws !== ws) return; net.up = true; net.tries = 0; netHello(); flushThanks(); redeemInvite(); renderFriends(); };
+  ws.onopen = () => { if (net.ws !== ws) return; net.up = true; net.tries = 0; netHello(); flushThanks(); flushStars(); redeemInvite(); renderFriends(); };
   ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } netOn(m); };
   ws.onclose = () => {
     if (net.ws !== ws) return;
@@ -4983,7 +4994,7 @@ function netRetry() { clearTimeout(net.timer); if (netWanted()) net.timer = setT
 function netStop() { clearTimeout(net.timer); net.ws?.close(); }
 const netSend = m => { if (!net.up) return false; net.ws.send(JSON.stringify(m)); return true; };
 const relay = (to, data) => netSend({ t: 'relay', to, data });
-const netHello = () => netSend({ t: 'hello', friends: friends.map(f => f.id) });
+const netHello = () => netSend({ t: 'hello', friends: friends.map(f => f.id), stars: true }); // stars: we understand star gifts
 
 function netOn(m) {
   switch (m.t) {
@@ -5022,6 +5033,17 @@ function netOn(m) {
       else say(m.why === 'already' ? `📦 You already sent ${friendName(m.to)} a package today` : m.why === 'full' ? `📬 ${friendName(m.to)}'s mailbox is full. Try tomorrow`
         : `📦 ${friendName(m.to)} needs to have you as a friend too`, 3500);
       renderFriends();
+      break;
+    }
+    case 'stars-sent': case 'stars-fail': {
+      const g = loot.starsOut.find(x => x.gid === m.gid); if (!g) break;
+      loot.starsOut = loot.starsOut.filter(x => x !== g);
+      if (m.t === 'stars-sent') { snd.play('job'); say(`⭐ ${g.n.toLocaleString()} on the way to ${friendName(g.to)}!`, 3000); }
+      else {
+        stars += g.n; // not delivered: you keep them
+        say(m.why === 'full' ? `📬 ${friendName(g.to)}'s mailbox is full. You got your stars back` : m.why === 'not friends' ? `⭐ ${friendName(g.to)} must add you too. You got your stars back` : '⭐ That gift could not be sent. You got your stars back', 4000);
+      }
+      save(); renderFriends();
       break;
     }
   }
@@ -5339,19 +5361,47 @@ function sendPackage(id) {
   net.sending = id; netSend({ t: 'package', to: id, tier: myPkgTier() }); job('package'); renderFriends();
 }
 function onMail(items) {
-  if (!Array.isArray(items)) return;
-  let got = 0;
+  if (!Array.isArray(items) || loadingBackup) return; // (it comes again next time we connect)
+  let got = 0; const acks = [], starsFrom = [];
   for (const it of items) {
     if (!Number.isInteger(it?.mid) || typeof it.from !== 'string') continue;
-    netSend({ t: 'ack', mid: it.mid });
+    acks.push(it.mid);
     if (loot.mailSeen.includes(it.mid)) continue; // delivered twice (an ack got lost)
     loot.mailSeen = [...loot.mailSeen, it.mid].slice(-100);
     if (it.kind === 'package') { loot.parcels.push({ from: it.from, name: friendName(it.from), mid: it.mid, tier: clamp(it.tier | 0, 0, PKG.length - 1) }); got++; }
     else if (it.kind === 'friendreq') { if (!friendOf(it.from) && !friendReqs.includes(it.from)) { friendReqs.push(it.from); saveReqs(); } askFriendReqs(); }
+    else if (it.kind === 'stars' && it.n > 0) { // gifts from one friend share a box until it's opened
+      const box = loot.parcels.find(p => p.stars && p.from === it.from);
+      if (box) box.stars += it.n; else loot.parcels.push({ from: it.from, name: friendName(it.from), mid: it.mid, stars: it.n });
+      starsFrom.push(friendName(it.from));
+    }
+    else if (it.kind === 'starsback' && it.n > 0) { stars += it.n; say(`📬 ${friendName(it.from)} didn't pick up your gift. ⭐ ${it.n.toLocaleString()} came back`, 4000); }
     else if (it.kind === 'thanks') { stars += THANK_STARS; say(`💌 ${friendName(it.from)} opened your care package! +${THANK_STARS} ⭐`, 3500); snd.play('star'); }
   }
   if (got) { snd.play('gift'); say(got > 1 ? `📦 ${got} care packages arrived! Find them in your yard` : `📦 A care package from ${loot.parcels[loot.parcels.length - 1].name} arrived! Find it in your yard`, 4000); }
+  if (starsFrom.length) { if (!got) snd.play('gift'); say(`⭐ ${new Set(starsFrom).size > 1 ? 'Friends' : starsFrom[0]} sent you stars! Find the box in your yard`, 4000); }
   save();
+  for (const mid of acks) netSend({ t: 'ack', mid }); // only once it's safely saved
+}
+// ----- star gifts: as many of your own stars as you like, by mail -----
+// The stars leave your pocket right away and wait in loot.starsOut (part of the save) until the relay says it has them.
+// Anything unanswered is sent again on the next connection; the gift id stops it counting twice. A refused gift is refunded.
+const MAX_STAR_GIFT = 999999999; // the relay's limit
+const STAR_BOX = { tag: 'Stars ', size: 1.15, glow: 1 };
+const starsMsg = g => netSend({ t: 'stars', to: g.to, n: g.n, gid: g.gid });
+const flushStars = () => loot.starsOut.forEach(starsMsg);
+function giftStars(id) {
+  const f = friendOf(id); if (!f) return;
+  const max = Math.min(Math.floor(stars), MAX_STAR_GIFT);
+  if (max < 1) return say("⭐ You don't have any stars to send yet", 2500);
+  askAmount(`Send ⭐ to ${f.name}`, max, n =>
+    askConfirm(`Send ⭐ ${n.toLocaleString()} to ${f.name}?`, `You'll have ⭐ ${(stars - n).toLocaleString()} left. It goes by mail, so they don't need to be online.`, 'Send', () => {
+      if (stars < n || !friendOf(id)) return;
+      const g = { gid: (Math.random().toString(36).slice(2) + Date.now().toString(36) + '00000000').slice(0, 24), to: id, n };
+      stars -= n; loot.starsOut.push(g); save();
+      if (!starsMsg(g)) say(`⭐ Your gift goes out as soon as you're back online`, 3000);
+      renderFriends();
+    }));
 }
 function placeParcel(pc) { // somewhere open near the middle of the yard you're in
   for (let i = 0; i < 20; i++) {
@@ -5407,6 +5457,11 @@ function rollPackage(tier = 0) {
 }
 function openParcel(pc) {
   loot.parcels = loot.parcels.filter(x => x !== pc);
+  if (pc.stars) { // a star gift: exactly what was sent (no Star Shower doubling, or friends could pass stars back and forth to make more)
+    stars += pc.stars; emit(pc.x, pc.y, 'sparkle', 18); buzz([20, 40, 20]); snd.play('gift');
+    showFind('⭐', `A gift from ${pc.name}!`, `+${pc.stars.toLocaleString()} ⭐`, 'You can send stars to friends too: tap ⭐ next to their name in 👫 Friends.');
+    return save();
+  }
   const { got, it } = rollPackage(pc.tier), P = PKG[pc.tier || 0];
   earn(got, pc.x, pc.y - 30); emit(pc.x, pc.y, 'sparkle', 18); buzz([20, 40, 20]); snd.play('gift');
   let line = `+${got} ⭐`;
@@ -5486,7 +5541,7 @@ function renderFriends() {
   if (friendsEl.hidden) return;
   if (net.code && Date.now() > net.codeExp) net.code = null;
   friendsEl.querySelector('.sub').textContent = !net.up ? '📶 Connecting to the turtle post office…'
-    : giftTurtle ? `🎁 Pick a friend to give ${giftTurtle.name} to. They need to be online.` : `Visit yards, give turtles, and send each friend a 📦 care package every day. ${pkgSizeLine()}`;
+    : giftTurtle ? `🎁 Pick a friend to give ${giftTurtle.name} to. They need to be online.` : `Visit yards, give turtles, mail ⭐ stars, and send each friend a 📦 care package every day. ${pkgSizeLine()}`;
   friendsEl.querySelectorAll('.grp').forEach(g => { g.hidden = !!giftTurtle; });
   const codeEl = friendsEl.querySelector('.code'), openB = friendsEl.querySelector('.open');
   codeEl.hidden = !net.code;
@@ -5499,10 +5554,10 @@ function renderFriends() {
   const list = [...friends].sort((a, b) => net.online.has(b.id) - net.online.has(a.id));
   friendsEl.querySelector('.list').innerHTML = list.length ? list.map(f => {
     const on = net.online.has(f.id), here = net.guests.has(f.id);
-    const sent = sentToday(f);
+    const sent = sentToday(f), out = loot.starsOut.reduce((a, g) => a + (g.to === f.id ? g.n : 0), 0);
     const act = giftTurtle ? `<button class="act go give" ${on ? '' : 'disabled'}>🎁 Give</button>`
-      : `<button class="act pkg ${sent ? 'done' : 'go'}" ${!sent && net.up && !net.sending ? '' : 'disabled'} aria-label="Send a care package">${sent ? '📦 ✓' : '📦 Send'}</button>${here ? '<button class="act end">👋 End visit</button>' : `<button class="act go visit" ${on && net.up && !net.knocking ? '' : 'disabled'}>👀 Visit</button>`}`;
-    return `<div class="fr ${giftTurtle ? '' : 'wide'}" data-id="${esc(f.id)}"><i class="dot ${on ? 'on' : ''}"></i><button class="nm">${esc(f.name)}<small>${here ? 'Visiting you now' : on ? 'Online now' : 'Not online'}${sent ? ' · 📦 sent today' : ''}</small></button>${act}<button class="x" aria-label="Remove">✕</button></div>`;
+      : `<button class="act gst" ${stars >= 1 && net.up ? '' : 'disabled'} aria-label="Send stars">⭐ Stars</button><button class="act pkg ${sent ? 'done' : 'go'}" ${!sent && net.up && !net.sending ? '' : 'disabled'} aria-label="Send a care package">${sent ? '📦 ✓' : '📦 Send'}</button>${here ? '<button class="act end">👋 End visit</button>' : `<button class="act go visit" ${on && net.up && !net.knocking ? '' : 'disabled'}>👀 Visit</button>`}`;
+    return `<div class="fr ${giftTurtle ? '' : 'wide'}" data-id="${esc(f.id)}"><i class="dot ${on ? 'on' : ''}"></i><button class="nm">${esc(f.name)}<small>${here ? 'Visiting you now' : on ? 'Online now' : 'Not online'}${sent ? ' · 📦 sent today' : ''}${out ? ` · sending ⭐ ${out.toLocaleString()}…` : ''}</small></button>${act}<button class="x" aria-label="Remove">✕</button></div>`;
   }).join('') : '<div class="empty">No friends yet. Swap visit codes to add one!</div>';
 }
 setInterval(renderFriends, 15e3); // code countdown
@@ -5530,6 +5585,7 @@ friendsEl.querySelector('.list').addEventListener('click', e => {
   if (e.target.closest('.visit')) return knock({ id: f.id });
   if (e.target.closest('.end')) { netSend({ t: 'leave', to: f.id }); net.guests.delete(f.id); dropGuestTurtle(f.id); renderFriends(); return; }
   if (e.target.closest('.give')) return sendGift(f.id);
+  if (e.target.closest('.gst')) return giftStars(f.id);
   if (e.target.closest('.pkg')) return sendPackage(f.id);
   if (e.target.closest('.nm')) return askName('Rename your friend', f.name, n => { f.name = n; saveFriends(); renderVisitBar(); }, 16);
   if (e.target.closest('.x')) return askConfirm(`Remove ${f.name}?`, 'You can add them again any time with a visit code.', 'Remove', () => {

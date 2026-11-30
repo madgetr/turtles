@@ -1511,7 +1511,18 @@
     }
 
     #friends .fr.wide {
-      grid-template-columns: auto 1fr auto auto auto;
+      display: flex;
+      flex-wrap: wrap;
+    }
+
+    #friends .fr.wide .nm {
+      flex: 1 1 70%;
+    }
+
+    #friends .fr.wide .act { /* the buttons get a line of their own under the name */
+      order: 1;
+      flex: 1 1 0;
+      white-space: nowrap;
     }
 
     #friends .fr button.pkg {

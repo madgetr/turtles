@@ -1,6 +1,6 @@
 # Turtle Yard relay
 
-A tiny Cloudflare Worker that passes messages between two games so friends can visit each other's yards, give turtles as gifts and send daily care packages. No accounts, no yards, no names: every game connects with a random device id. The only stored data is for care packages: each game's list of friend ids (forgotten after 90 days away) and a mailbox (packages wait up to 7 days).
+A tiny Cloudflare Worker that passes messages between two games so friends can visit each other's yards, give turtles as gifts and send daily care packages and star gifts. No accounts, no yards, no names: every game connects with a random device id. The only stored data is for care packages and star gifts: each game's list of friend ids (forgotten after 90 days away) and a mailbox (packages wait up to 7 days; star gifts not picked up by then go back to the sender, who has 90 days to collect them). Gift ids are kept 90 days so a resent gift isn't counted twice.
 
 - **Visit codes:** the host gets a 6-digit code that works for 10 minutes and lets one visitor in. The host still has to tap **Let them in**.
 - **Friends:** after one visit both games remember each other on the device. Mutual friends can see each other online and visit without a code. The host's game lets friends straight in (decided in the game, not here).

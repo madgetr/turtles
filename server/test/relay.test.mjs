@@ -59,6 +59,23 @@ const E3 = player(E.id); await E3.open; E3.send({ t: 'hello', friends: [D.id] })
 await E3.none('mail', 600); ok(true, 'acked mail is gone');
 for (const p of [D, E3]) p.ws.close();
 
+// star gifts: any amount, held for games that understand them, never doubled
+const H = player(rid()), I = player(rid());
+await Promise.all([H.open, I.open]);
+H.send({ t: 'hello', friends: [I.id], stars: true }); await H.next('online');
+I.send({ t: 'hello', friends: [H.id] }); await I.next('online'); await H.next('online');
+C.send({ t: 'stars', to: H.id, n: 5, gid: 'strangergift' }); ok((await C.next('stars-fail')).why === 'not friends', 'strangers cannot send stars');
+for (const n of [0, -5, 1.5, '10', null, 1e12]) { H.send({ t: 'stars', to: I.id, n, gid: 'badamount1' }); ok((await H.next('stars-fail')).why === 'bad', `amount ${JSON.stringify(n)} refused`); }
+H.send({ t: 'stars', to: I.id, n: 12345, gid: 'giftnumber1' }); ok((await H.next('stars-sent')).gid === 'giftnumber1', 'star gift posted');
+H.send({ t: 'stars', to: I.id, n: 12345, gid: 'giftnumber1' }); await H.next('stars-sent'); ok(true, 'resending the same gift is harmless');
+H.send({ t: 'stars', to: I.id, n: 7, gid: 'giftnumber2' }); await H.next('stars-sent'); ok(true, 'several gifts a day are fine');
+await I.none('mail'); ok(true, 'an older game is not sent star gifts');
+I.send({ t: 'hello', friends: [H.id], stars: true });
+const sm = await I.next('mail'); ok(sm.items.map(i => i.n).join() === '12345,7' && sm.items.every(i => i.kind === 'stars' && i.from === H.id), 'each gift arrives once, with its amount');
+for (let i = 3; i <= 5; i++) { H.send({ t: 'stars', to: I.id, n: 1, gid: `giftnumber${i}` }); await H.next('stars-sent'); }
+H.send({ t: 'stars', to: I.id, n: 1, gid: 'giftnumber6' }); ok((await H.next('stars-fail')).why === 'full', 'a friend cannot flood the mailbox');
+for (const p of [H, I]) p.ws.close();
+
 // invite links
 const F = player(rid()), G = player(rid());
 await Promise.all([F.open, G.open]);

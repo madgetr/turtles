@@ -1,11 +1,11 @@
 // Turtle Yard relay: passes messages between two games. The only things it keeps are the care-package
-// mailbox (for up to a week) and each game's list of friend codes (so it knows who may send to whom).
+// and star-gift mailbox (for about a week) and each game's list of friend codes (so it knows who may send to whom).
 //
 // Every game opens one WebSocket to /ws?id=<random device id>. All sockets live in one Durable Object
 // (the "hub"), using the hibernation API so idle connections cost nothing.
 //
 // What a socket may do:
-//   hello   { friends: [ids] }      say who your friends are (you learn which of them are online)
+//   hello   { friends: [ids], stars }  say who your friends are (you learn which of them are online); stars: this game understands star gifts
 //   open    {}                      get a 6-digit visit code for 10 minutes
 //   close   {}                      cancel your visit code
 //   knock   { code } | { to: id }   ask to visit: by code (anyone), or by id (mutual friends only)
@@ -14,11 +14,12 @@
 //   leave   { to }                  end a link
 //   package { to, tier }            send today's care package (tier 0-3 = how big) to a friend (one per friend per day, kept up to 7 days)
 //   thanks  { to }                  tell a friend you opened their package (they get a thank-you note)
+//   stars   { to, n, gid }          mail a friend n stars. gid names the gift, so sending it again after a dropped connection can't double it
 //   ack     { mid }                 got this mail; delete it
 //   invite  {}                      make (or replace) your invite-link token, good for 7 days
 //   redeem  { token }               used a friend's invite link: they get a friend request to approve
 //
-// Mail arrives as { t: 'mail', items: [{ mid, kind: 'package' | 'thanks', from, at }] } on hello and as it's sent.
+// Mail arrives as { t: 'mail', items: [{ mid, kind: 'package' | 'thanks' | 'friendreq' | 'stars' | 'starsback', from, at, n }] } on hello and as it's sent.
 // Nothing here is chat: the server only carries what the game sends (yard snapshots, turtle moves, gifts).
 
 const CODE_TTL = 10 * 60e3;
@@ -28,6 +29,8 @@ const KNOCKS_PER_MIN = 6; // per socket
 const IP_KNOCKS_PER_MIN = 12; // per IP address, so opening many sockets doesn't help guess codes
 const ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
 const MAIL_DAYS = 7, MAX_MAIL = 40; // a full mailbox refuses new packages
+const MAX_STARS = 999_999_999, MAX_STAR_MAIL = 5; // per gift; gifts one friend may have waiting in your mailbox
+const GIFT_KEEP_DAYS = 90; // how long gift ids and stars returned to their sender are kept
 const FRIENDS_KEEP_DAYS = 90; // a game not seen for this long is forgotten
 const DAY = 86400e3;
 const today = () => new Date().toISOString().slice(0, 10); // UTC day: everyone shares one daily limit
@@ -61,6 +64,9 @@ export class Hub {
     this.sql.exec(`CREATE INDEX IF NOT EXISTS mail_to ON mail (to_id)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, owner TEXT NOT NULL, exp INTEGER NOT NULL)`);
     try { this.sql.exec('ALTER TABLE mail ADD COLUMN tier INTEGER NOT NULL DEFAULT 0'); } catch { } // package size (added later; fails once it exists)
+    try { this.sql.exec('ALTER TABLE mail ADD COLUMN n INTEGER NOT NULL DEFAULT 0'); } catch { } // stars in a star gift
+    // star gifts already posted, so a resend of the same one is recognised
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS gifts (from_id TEXT NOT NULL, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (from_id, gid))`);
   }
 
   async fetch(req) {
@@ -120,7 +126,8 @@ export class Hub {
   friendsBothWays(a, b) { return this.storedFriends(a).includes(b) && this.storedFriends(b).includes(a); }
   sendMail(id) { // push waiting mail to a connected game
     const s = this.sockOf(id); if (!s) return;
-    const items = this.sql.exec('SELECT mid, kind, from_id AS "from", at, tier FROM mail WHERE to_id = ? ORDER BY mid', id).toArray();
+    let items = this.sql.exec('SELECT mid, kind, from_id AS "from", at, tier, n FROM mail WHERE to_id = ? ORDER BY mid', id).toArray();
+    if (!this.info(s).stars) items = items.filter(i => i.kind !== 'stars' && i.kind !== 'starsback'); // an older game would throw them away: hold them until it's updated
     if (items.length) this.send(s, { t: 'mail', items });
   }
   post(kind, from, to, tier = 0) { // returns null, or why it couldn't be posted
@@ -133,8 +140,22 @@ export class Hub {
     this.sendMail(to);
     return null;
   }
+  postStars(from, to, n, gid) { // returns null, or why it couldn't be posted
+    const all = this.sql.exec('SELECT COUNT(*) AS n FROM mail WHERE to_id = ?', to).one().n;
+    const mine = this.sql.exec("SELECT COUNT(*) AS n FROM mail WHERE to_id = ? AND from_id = ? AND kind = 'stars'", to, from).one().n;
+    if (all >= MAX_MAIL || mine >= MAX_STAR_MAIL) return 'full';
+    this.sql.exec('INSERT INTO gifts (from_id, gid, at) VALUES (?, ?, ?)', from, gid, Date.now());
+    this.sql.exec("INSERT INTO mail (kind, to_id, from_id, day, at, n) VALUES ('stars', ?, ?, ?, ?, ?)", to, from, today(), Date.now(), n);
+    this.sendMail(to);
+    return null;
+  }
   tidy() {
-    this.sql.exec('DELETE FROM mail WHERE at < ?', Date.now() - MAIL_DAYS * DAY);
+    const now = Date.now();
+    this.sql.exec("DELETE FROM mail WHERE at < ? AND kind NOT IN ('stars', 'starsback')", now - MAIL_DAYS * DAY);
+    // stars nobody picked up go back to whoever sent them
+    this.sql.exec("UPDATE mail SET kind = 'starsback', to_id = from_id, from_id = to_id, at = ? WHERE kind = 'stars' AND at < ?", now, now - MAIL_DAYS * DAY);
+    this.sql.exec("DELETE FROM mail WHERE kind = 'starsback' AND at < ?", now - GIFT_KEEP_DAYS * DAY);
+    this.sql.exec('DELETE FROM gifts WHERE at < ?', now - GIFT_KEEP_DAYS * DAY);
     this.sql.exec('DELETE FROM friends WHERE seen < ?', Date.now() - FRIENDS_KEEP_DAYS * DAY);
     this.sql.exec('DELETE FROM invites WHERE exp < ?', Date.now());
     this.sql.exec('DELETE FROM sent WHERE day < ?', new Date(Date.now() - 2 * DAY).toISOString().slice(0, 10));
@@ -148,6 +169,7 @@ export class Hub {
     switch (m.t) {
       case 'hello': {
         a.friends = (Array.isArray(m.friends) ? m.friends : []).filter(f => typeof f === 'string' && ID_RE.test(f) && f !== a.id).slice(0, MAX_FRIENDS);
+        a.stars = !!m.stars;
         this.save(ws, a);
         this.sql.exec('INSERT OR REPLACE INTO friends (id, list, seen) VALUES (?, ?, ?)', a.id, JSON.stringify(a.friends), Date.now());
         this.send(ws, { t: 'online', ids: this.onlineFriends(a) });
@@ -196,6 +218,19 @@ export class Hub {
         const tier = m.t === 'package' ? Math.max(0, Math.min(3, m.tier | 0)) : 0; // how big: the sender's game decides (0-3)
         const why = this.post(m.t, a.id, m.to, tier);
         this.send(ws, why ? { t: `${m.t}-fail`, to: m.to, why } : { t: `${m.t}-sent`, to: m.to });
+        break;
+      }
+      case 'stars': {
+        if (typeof m.gid !== 'string' || !/^[a-z0-9]{8,32}$/.test(m.gid)) return;
+        const fail = why => this.send(ws, { t: 'stars-fail', to: m.to, gid: m.gid, why });
+        if (typeof m.to !== 'string' || !ID_RE.test(m.to) || m.to === a.id || !Number.isInteger(m.n) || m.n < 1 || m.n > MAX_STARS) return fail('bad');
+        // posted before (our reply got lost): say so again, even if they've since unfriended you, so it isn't refunded as well
+        if (!this.sql.exec('SELECT 1 FROM gifts WHERE from_id = ? AND gid = ?', a.id, m.gid).toArray().length) {
+          if (!this.friendsBothWays(a.id, m.to)) return fail('not friends');
+          const why = this.postStars(a.id, m.to, m.n, m.gid);
+          if (why) return fail(why);
+        }
+        this.send(ws, { t: 'stars-sent', to: m.to, gid: m.gid });
         break;
       }
       case 'invite': {
