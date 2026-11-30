@@ -1150,10 +1150,34 @@
       gap: 2px;
       border: 2px solid transparent;
       border-radius: 14px;
-      padding: 8px 4px;
+      padding: 4px;
       background: #f1ead3;
       color: #2c3320;
+      align-content: space-between;
+    }
+
+    #dress .wear {
+      display: grid;
+      justify-items: center;
+      gap: 2px;
+      width: 100%;
+      border: 0;
+      padding: 4px 0;
+      background: none;
+      color: inherit;
       font: inherit;
+    }
+
+    #dress .buy {
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 7px 2px;
+      background: #f2c14e;
+      color: #4a3406;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
     }
 
     #dress .item .ic {
@@ -1187,12 +1211,11 @@
       background: #e4f0d4;
     }
 
-    #dress .item.locked small {
-      color: #b07a12;
-      font-weight: 600;
+    #dress .item.locked .ic {
+      opacity: .6;
     }
 
-    #dress .item:disabled {
+    #dress .buy:disabled {
       opacity: .45;
     }
 
@@ -1867,7 +1890,7 @@ body.visiting #paintbar {
       <div class="mood"></div>
       <div class="traits"></div>
       <button id="m-rename">✏️ Rename</button>
-      <button id="m-dress">👗 Dress up</button>
+      <button id="m-dress">👕 Dress up</button>
       <button id="m-vet" hidden>💊 Use vet kit</button>
       <button id="m-move">🚚 Move to another yard</button>
       <button id="m-gift" hidden>🎁 Give to a friend</button>

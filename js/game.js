@@ -278,8 +278,8 @@ function makeTurtle(o = {}) {
     ...o,
   };
   if (!t.name) t.name = randomName();
-  if (t.hat) { t.acc = { hat: t.hat, ...t.acc }; t.closet = [...(t.closet || []), t.hat]; delete t.hat; } // the first test build wore hats as t.hat
-  t.acc = { ...(t.acc || {}) }; t.closet = [...new Set(t.closet || [])]; // worn (slot -> item) and owned accessories
+  if (t.hat) { t.acc = { hat: t.hat, ...t.acc }; delete t.hat; } // the first test build wore hats as t.hat
+  t.acc = { ...(t.acc || {}) }; delete t.closet; // worn accessories (slot -> item); spare ones are in the shared closet
   if (!t.morph) t.morph = {}; // rare colours/features (only new hatchlings roll them: see rollMorph)
   if (!t.born) t.born = Date.now() - (t.growth || 0) * GROW_DAYS * 86400e3; // hatch time; older saves: guessed from how grown it is
   if (!t.tint) t.tint = o.hue ? { shell: clamp(o.hue * 0.5, -28, 28), skin: clamp(o.hue * 0.3, -18, 18), light: rand(-0.12, 0.12) } : randomTint();
@@ -443,7 +443,7 @@ function drawYard(v) {
 // v3 keeps several yards. The yard on screen lives in the usual globals; the others are stored packed.
 // Older saves (v2, v1) are read once and become "My Yard"; the v2 save is left untouched as a backup.
 const SAVE3 = 'turtle-save-v3', SAVE = 'turtle-save-v2', OLD_SAVE = 'turtle-save-v1';
-const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'acc', 'closet'];
+const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'acc'];
 let yards = [null], yardIdx = 0, yardName = 'My Yard';
 const packTurtle = t => Object.fromEntries(KEEP.map(k => [k, t[k]]));
 let wildPool = [], wildNets = [0, 0, 0], strayDone = -1; // released + native wild turtles (shared across yards), nets owned per tier
@@ -498,7 +498,7 @@ function save() {
   yards[yardIdx] = visit?.home || packYard(); // visiting a friend: your own yard waits in visit.home
   localStorage.setItem(SAVE3, JSON.stringify({
     v: 3, yards, active: yardIdx, base, t: Date.now(),
-    shared: { stars, lastDaily, loot, wildPool, wildNets, strayDone, ...Object.fromEntries(SHARED_UP.map(k => [k, up[k]])) },
+    shared: { stars, lastDaily, loot, closet, wildPool, wildNets, strayDone, ...Object.fromEntries(SHARED_UP.map(k => [k, up[k]])) },
   }));
 }
 // Loads the save. Returns { away (seconds), fresh, legacy (old screen coordinates), newStars }.
@@ -512,6 +512,9 @@ function load() {
     loot = { ...loot, ...(sh.loot || {}) };
     wildPool = sh.wildPool || []; wildNets = sh.wildNets || [0, 0, 0]; strayDone = sh.strayDone ?? -1;
     for (const k of SHARED_UP) if (sh[k] !== undefined) up[k] = sh[k];
+    closet = {};
+    for (const [k, n] of Object.entries(sh.closet || {})) if (n > 0) toCloset(k, Math.floor(n));
+    for (const t of [...d3.yards.flatMap(y => y?.turtles || []), ...wildPool]) if (t) emptyOldCloset(t);
     yards = d3.yards; yardIdx = clamp(d3.active | 0, 0, yards.length - 1);
     const y = yards[yardIdx];
     setYardState(y);
@@ -1294,6 +1297,7 @@ function touched() {
 addEventListener('pointerdown', touched, true);
 addEventListener('keydown', touched, true);
 function die(t) {
+  undress(t);
   t.dying = true; t.releasing = 2.5; t.v = 0; // reuses the release fade-out
   emit(t.x, t.y - t.S, 'sparkle', 10);
   say(`💔 ${t.name} didn't make it…`); buzz([100, 100, 200]); snd.play('sad');
@@ -1491,8 +1495,9 @@ function drawStink(o, time, c = ctx) { // wavy green stench lines rising off yuc
   c.restore();
 }
 // ---------- accessories ----------
-// Each turtle buys its own with ⭐ (kept in t.closet, so they travel with it to other yards and friends) and wears
-// up to one per slot (t.acc = { hat, face, neck, back, feet }). Everything is drawn from above.
+// Bought with ⭐ into one closet that all your turtles, in every yard, share. A turtle wears up to one per slot
+// (t.acc = { hat, face, neck, back, feet }). What's worn is on the turtle, not in the closet, and goes where it goes
+// (other yards, friends); taken off, it lands in the closet of whoever has the turtle. Everything is drawn from above.
 const ACC_SLOTS = { hat: ['🎩', 'Hats'], face: ['🕶️', 'Face'], neck: ['🎀', 'Neck'], back: ['🎒', 'Back'], feet: ['🥾', 'Feet'] };
 const ACCS = {
   party: { slot: 'hat', icon: '🥳', name: 'Party hat', cost: 40 },
@@ -1538,7 +1543,22 @@ function seasonsOn() {
 }
 const forSale = a => !a.season || a.season in seasonsOn();
 const accOn = (t, slot) => { const k = t.acc?.[slot]; return ACCS[k]?.slot === slot ? k : null; };
-const closetWorth = t => (t.closet || []).reduce((a, k) => a + (ACCS[k]?.cost || 0), 0);
+let closet = {}; // item -> how many spare ones (nobody is wearing them)
+const inCloset = k => (Object.hasOwn(closet, k) ? closet[k] : 0);
+const okAcc = k => typeof k === 'string' && /^[a-z0-9_-]{1,24}$/i.test(k) && !(k in Object.prototype); // unknown items are kept: a newer game may know them
+function toCloset(k, n = 1) { if (okAcc(k)) closet[k] = inCloset(k) + n; }
+function fromCloset(k) { const n = inCloset(k); if (n > 1) closet[k] = n - 1; else delete closet[k]; return n > 0; }
+function takeOff(t, slot) { const k = t.acc?.[slot]; if (k) { delete t.acc[slot]; toCloset(k); } }
+const undress = t => { for (const s of Object.keys(t.acc || {})) takeOff(t, s); }; // everything back in the closet
+const cleanAcc = acc => Object.fromEntries(Object.keys(ACC_SLOTS).filter(s => okAcc(acc?.[s])).map(s => [s, acc[s]]));
+const accWorth = t => Object.keys(ACC_SLOTS).reduce((a, s) => a + (ACCS[accOn(t, s)]?.cost || 0), 0);
+const closetWorth = () => Object.entries(closet).reduce((a, [k, n]) => a + (ACCS[k]?.cost || 0) * n, 0);
+const wornCount = k => yards.reduce((n, _, j) => n + yardTurtles(j).list.filter(t => accOn(t, ACCS[k].slot) === k).length, 0);
+// Turtles used to own things one by one (t.closet). What one isn't wearing moves to the shared closet.
+function emptyOldCloset(t) {
+  if (Array.isArray(t.closet)) for (const k of new Set(t.closet)) if (!Object.values(t.acc || {}).includes(k)) toCloset(k);
+  delete t.closet;
+}
 const discOn = c => (x, y, rx, ry, fill, stroke, w = 1) => { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = w; c.stroke(); } };
 
 // hat + glasses, in the head's frame (origin = head pivot, +x = snout)
@@ -4882,38 +4902,47 @@ document.getElementById('m-rename').onclick = () => {
   const t = sel;
   askName(`Rename ${t.name}`, t.name, n => { t.name = n; save(); });
 };
-// ---------- dress up: each turtle buys its own accessories, then wears one per slot ----------
+// ---------- dress up: pick from the shared closet, one thing per slot ----------
 const dressEl = document.getElementById('dress');
 let dressFor = null, dressSlot = 'hat';
+const canDress = t => !visit && own(t) && turtles.includes(t); // (the sheet may have been left open while the turtle went away)
 function openDress(t, slot = dressSlot) {
   dressFor = t; dressSlot = slot;
-  const worn = accOn(t, slot), mine = t.closet;
+  const worn = accOn(t, slot), n = Object.values(closet).reduce((a, c) => a + c, 0);
   dressEl.querySelector('.title').innerHTML = `${turtleThumb(t, 56)}<span>Dress up ${esc(t.name)}</span>`;
-  dressEl.querySelector('.stars').textContent = `⭐ ${stars} · ${mine.length ? `${t.name} owns ${mine.length} thing${mine.length > 1 ? 's' : ''}` : 'Everything bought here is just for ' + t.name}`;
+  dressEl.querySelector('.stars').textContent = `⭐ ${stars} · 🧺 ${n ? `${n} spare` : 'Nothing spare'} in the closet all your turtles share`;
   dressEl.querySelector('.tabs').innerHTML = Object.entries(ACC_SLOTS).map(([k, [ic, name]]) =>
     `<button class="tab ${k === slot ? 'on' : ''}" data-slot="${k}">${accOn(t, k) ? ACCS[accOn(t, k)].icon : ic}<span>${name}</span></button>`).join('');
   const now = seasonsOn(), inSeason = a => a.season in now;
   dressEl.querySelector('.list').innerHTML = Object.entries(now).map(([k, left]) =>
     `<div class="note" style="background:${SEASONS[k].color}">${SEASONS[k].icon} ${SEASONS[k].name} shop: ${left > 1 ? `${left} days left` : left ? 'last day' : 'dev preview'}. Yours to keep all year!</div>`).join('')
-    + `<button class="item ${worn ? '' : 'on'}" data-k=""><span class="ic">🚫</span><b>Nothing</b><small>${worn ? 'Take it off' : 'Wearing'}</small></button>`
-    + Object.entries(ACCS).filter(([k, a]) => a.slot === slot && (forSale(a) || mine.includes(k))).sort(([, a], [, b]) => inSeason(b) - inSeason(a)).map(([k, a]) => {
-      const owned = mine.includes(k), on = worn === k;
-      return `<button class="item ${on ? 'on' : ''} ${owned ? '' : 'locked'}" data-k="${k}" ${a.season && !on ? `style="background:${SEASONS[a.season].tint}"` : ''} ${!owned && stars < a.cost ? 'disabled' : ''}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${on ? 'Wearing' : owned ? 'Put on' : `⭐ ${a.cost}`}</small></button>`;
-    }).join('');
+    + `<div class="item ${worn ? '' : 'on'}"><button class="wear" data-k=""><span class="ic">🚫</span><b>Nothing</b><small>${worn ? 'Take it off' : 'Wearing'}</small></button></div>`
+    + Object.entries(ACCS).filter(([, a]) => a.slot === slot).map(([k, a]) => [k, a, inCloset(k), wornCount(k)])
+      .filter(([, a, spare, out]) => forSale(a) || spare || out).sort(([, a], [, b]) => inSeason(b) - inSeason(a)).map(([k, a, spare, out]) => {
+        const on = worn === k;
+        const status = on ? `Wearing${spare ? ` · ${spare} spare` : ''}` : spare ? `Put on · ${spare} spare` : out ? `${out} worn, 0 spare` : 'None yet';
+        return `<div class="item ${on ? 'on' : ''} ${on || spare ? '' : 'locked'}" ${a.season && !on ? `style="background:${SEASONS[a.season].tint}"` : ''}>`
+          + `<button class="wear" data-k="${k}" ${on || spare ? '' : 'disabled'}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${status}</small></button>`
+          + (forSale(a) ? `<button class="buy" data-k="${k}" aria-label="Buy ${a.name}" ${stars < a.cost ? 'disabled' : ''}>Buy ⭐ ${a.cost}</button>` : '') + '</div>';
+      }).join('');
   dressEl.hidden = false;
 }
 dressEl.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b && dressFor) openDress(dressFor, b.dataset.slot); });
 dressEl.querySelector('.list').addEventListener('click', e => {
-  const b = e.target.closest('.item'), t = dressFor;
+  const b = e.target.closest('button'), t = dressFor;
   if (!b || b.disabled || !t) return;
+  if (!canDress(t)) { dressEl.hidden = true; return; }
   const k = b.dataset.k, a = ACCS[k];
-  if (a && !t.closet.includes(k)) {
-    if (!forSale(a)) return openDress(t); // left open past midnight on the season's last day
-    if (stars < a.cost) return;
-    stars -= a.cost; t.closet.push(k); snd.play('buy'); buzz([20, 40, 20]); renderPills();
+  if (b.classList.contains('buy')) { // into the closet, to put on whoever you like
+    if (forSale(a) && stars >= a.cost) { // (the season may have ended while this was open)
+      stars -= a.cost; toCloset(k); snd.play('buy'); buzz([20, 40, 20]); renderPills();
+      say(`${a.icon} ${a.name} added to the closet`, 1800);
+    }
+  } else if (!a || accOn(t, dressSlot) === k) takeOff(t, dressSlot);
+  else if (inCloset(k)) {
+    takeOff(t, dressSlot); fromCloset(k); t.acc[dressSlot] = k;
+    emit(t.x, t.y - t.S, 'sparkle', 10); t.petT = 0.45; say(`${a.icon} ${t.name} looks great in the ${a.name.toLowerCase()}!`, 2200);
   }
-  if (a) t.acc[dressSlot] = k; else delete t.acc[dressSlot];
-  if (a) { emit(t.x, t.y - t.S, 'sparkle', 10); t.petT = 0.45; say(`${a.icon} ${t.name} looks great in the ${a.name.toLowerCase()}!`, 2200); }
   save(); openDress(t);
 });
 dressEl.querySelector('.close').onclick = () => { dressEl.hidden = true; };
@@ -4929,7 +4958,7 @@ document.getElementById('m-release').onclick = () => {
   menu.hidden = true;
   if (turtles.length < 2) return;
   const t = sel;
-  askConfirm(`Release ${t.name}?`, `${t.name} will go back to the wild. You can try to catch them again there with a net — the longer they're out, the wilder they get.`, '🌿 Release', () => {
+  askConfirm(`Release ${t.name}?`, `${t.name} will go back to the wild. You can try to catch them again there with a net — the longer they're out, the wilder they get.${Object.keys(t.acc).length ? ' What they\'re wearing goes back in your closet.' : ''}`, '🌿 Release', () => {
     if (!turtles.includes(t) || turtles.length < 2) return;
     t.releasing = 1; // fades out, then is removed in the loop
     releaseToWild(t);
@@ -5325,6 +5354,7 @@ function cleanTurtle(p) { // only the saved fields, with sane values
   if (typeof o.st !== 'object' || !o.st) delete o.st;
   if (!Array.isArray(o.gut)) o.gut = [];
   if (typeof o.morph !== 'object' || !o.morph) o.morph = {};
+  o.acc = cleanAcc(o.acc);
   return o;
 }
 function startVisit(y, yi) {
@@ -5441,13 +5471,14 @@ function sendGift(to) {
   const t = giftTurtle; giftTurtle = null; friendsEl.hidden = true;
   if (!t || !turtles.includes(t)) return;
   if (turtles.length < 2) return say("You can't give away your only turtle", 3000);
-  net.gift = { to, key: { born: t.born, name: t.name }, name: t.name, id: Math.random().toString(36).slice(2) };
-  relay(to, { k: 'gift', id: net.gift.id, turtle: packTurtle(t) });
+  net.gift = { to, key: { born: t.born, name: t.name }, name: t.name, acc: { ...t.acc }, id: Math.random().toString(36).slice(2) };
+  relay(to, { k: 'gift', id: net.gift.id, turtle: { ...packTurtle(t), closet: Object.values(t.acc) } }); // (closet: older games only let a turtle wear what it owns)
   say(`🎁 Waiting for ${friendName(to)} to say yes to ${t.name}…`, 4000);
 }
 function onGiftOffer(from, d) {
   if (!d.turtle || typeof d.turtle !== 'object') return;
   const p = cleanTurtle(d.turtle), mi = morphInfo(p);
+  if (Array.isArray(d.turtle.closet)) p.closet = d.turtle.closet.filter(k => Object.hasOwn(ACCS, k)); // from an older game: its spares come along
   askNet(`🎁 ${friendName(from)} has a gift for you!`, `Would you like to adopt ${p.name}${mi.label ? `, ${mi.label.toLowerCase()}` : ''}? They'll come to live in your yard.`,
     'Adopt', 'No thanks', () => acceptGift(from, d.id, p), () => relay(from, { k: 'gift-no', id: d.id }));
 }
@@ -5458,6 +5489,7 @@ function acceptGift(from, id, p) {
   if (j === undefined) { relay(from, { k: 'gift-no', id, full: true }); return say(`🏡 All your yards are full, so ${p.name} couldn't come. Make room and ask again`, 4000); }
   if (!relay(from, { k: 'gift-yes', id })) return say(`📶 Couldn't reach ${friendName(from)}. Try again?`, 3000);
   p.arrived = Date.now();
+  emptyOldCloset(p);
   const r = yardTurtles(j);
   if (r.live) {
     const t = makeTurtle({ ...p, x: cam.x + rand(-30, 30), y: cam.y + rand(-30, 30), a: rand(-3, 3) });
@@ -5476,11 +5508,18 @@ function onGiftReply(from, d) {
   if (!g || g.to !== from || g.id !== d.id) return;
   net.gift = null;
   if (d.k === 'gift-no') return say(d.full ? `🏡 ${friendName(from)}'s yard is full` : `${friendName(from)} said no thanks`, 3000);
+  // what it wore when you offered it went along; if you took some off while waiting, it comes out of the closet (or off whoever has it now)
+  const all = () => yards.flatMap((_, j) => yardTurtles(j).list), gone = all().find(x => sameTurtle(x, g.key));
+  for (const [slot, k] of Object.entries(g.acc)) {
+    if (gone?.acc?.[slot] === k) delete gone.acc[slot];
+    else if (!fromCloset(k)) { const o = all().find(x => x.acc?.[slot] === k); if (o) delete o.acc[slot]; }
+  }
   // find the turtle in whichever yard it's in now (you may have switched or moved it while waiting)
   for (let j = 0; j < yards.length; j++) {
     const r = yardTurtles(j), t = r.list.find(x => sameTurtle(x, g.key));
     if (!t) continue;
     if (r.list.length < 2) break; // never empty a yard (they keep a copy, rather than leave it bare)
+    undress(t); // anything put on since the offer stays here
     if (r.live) {
       emit(t.x, t.y, 'sparkle', 16);
       turtles = turtles.filter(x => x !== t);
@@ -5568,7 +5607,7 @@ const PKG = [
   { min: 20000, name: 'Treasure chest care package', tag: 'Treasure box ', size: 1.5, glow: 1.4, stars: [60, 100], find: 1, rar: [30, 45, 25] },
 ];
 // What your whole game is worth in stars: stars in hand, plus the shop price of everything you've bought or earned
-// in every yard (yards, upgrades, things placed, turtles), toys and brushes, and your collection.
+// in every yard (yards, upgrades, things placed, turtles), the closet, toys and brushes, and your collection.
 const FIND_WORTH = { 1: 15, 2: 40, 3: 120 }, REWARD_WORTH = 300, MORPH_WORTH = [0, 30, 100, 300, 800];
 const costsUpTo = (list, lv) => list.slice(1, (lv || 0) + 1).reduce((a, x) => a + (x?.cost || 0), 0); // levels 1..lv
 function yardWorth(y) {
@@ -5582,11 +5621,11 @@ function yardWorth(y) {
     if (o.kind === 'deco') { const d = DECOS[o.type]; if (!d) continue; const n = seen[o.type] = (seen[o.type] || 0) + 1; w += d.reward ? REWARD_WORTH : d.cost + (d.step || 0) * (n - 1); }
     else w += (STRUCTS[o.kind] || ROCKS[o.kind] || (o.kind === 'lamp' ? AUTO.lamp : null))?.cost || 0; // feeder, garden and wildlife: counted with their upgrades
   }
-  (y.turtles || []).forEach((t, i) => { w += (i ? Math.round(25 * i ** 1.6 / 5) * 5 : 0) + MORPH_WORTH[morphInfo(t).rarity] + closetWorth(t); });
+  (y.turtles || []).forEach((t, i) => { w += (i ? Math.round(25 * i ** 1.6 / 5) * 5 : 0) + MORPH_WORTH[morphInfo(t).rarity] + accWorth(t); });
   return w;
 }
 function gameWorth() {
-  let w = stars + YARD_COSTS.slice(0, yards.length - 1).reduce((a, c) => a + c, 0);
+  let w = stars + closetWorth() + YARD_COSTS.slice(0, yards.length - 1).reduce((a, c) => a + c, 0);
   yards.forEach((y, j) => { w += yardWorth(j === yardIdx ? (visit?.home || packYard()) : y); });
   w += up.toys.reduce((a, k) => a + (TOYS[k]?.cost || 0), 0) + up.brushes.reduce((a, k) => a + (GROUND[k]?.cost || 0), 0) + up.vet * 40;
   for (const [id, n] of Object.entries(loot.found)) if (ITEMS[id]) w += FIND_WORTH[ITEMS[id].rar] * n;
@@ -5689,7 +5728,7 @@ function renderFriends() {
   if (friendsEl.hidden) return;
   if (net.code && Date.now() > net.codeExp) net.code = null;
   friendsEl.querySelector('.sub').textContent = !net.up ? '📶 Connecting to the turtle post office…'
-    : giftTurtle ? `🎁 Pick a friend to give ${giftTurtle.name} to. They need to be online.` : `Visit yards, give turtles, mail ⭐ stars, and send each friend a 📦 care package every day. ${pkgSizeLine()}`;
+    : giftTurtle ? `🎁 Pick a friend to give ${giftTurtle.name} to. They need to be online.${Object.keys(giftTurtle.acc).length ? ' It keeps what it\'s wearing: take that off first if you want it back.' : ''}` : `Visit yards, give turtles, mail ⭐ stars, and send each friend a 📦 care package every day. ${pkgSizeLine()}`;
   friendsEl.querySelectorAll('.grp').forEach(g => { g.hidden = !!giftTurtle; });
   const codeEl = friendsEl.querySelector('.code'), openB = friendsEl.querySelector('.open');
   codeEl.hidden = !net.code;
@@ -6254,6 +6293,7 @@ function pruneWild() { // soft cap: drop the oldest natives first; released turt
 const wildId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 function releaseToWild(t) {
   const now = Date.now();
+  undress(t);
   wildPool.push({ ...packTurtle(t), id: wildId(), origin: 'released', releasedAt: now, lastSeenAt: now, sightings: 0 });
   pruneWild(); save();
 }

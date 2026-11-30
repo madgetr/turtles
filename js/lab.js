@@ -144,7 +144,7 @@ export function start(api) {
     t.tint = { shell: v.shell, skin: v.skin, light: v.light };
     t.morph = { color: v.color, pattern: v.pattern, spikes: v.spikes };
     t.chub = v.chub; t.mud = v.mud;
-    t.acc = Object.fromEntries(Object.keys(ACC_SLOTS).filter(k => v['acc_' + k]).map(k => [k, v['acc_' + k]])); t.closet = Object.values(t.acc);
+    t.acc = Object.fromEntries(Object.keys(ACC_SLOTS).filter(k => v['acc_' + k]).map(k => [k, v['acc_' + k]]));
     t.headExt = v.headExt;
     for (const k of Object.keys(t.st)) if ('st_' + k in v) t.st[k] = v['st_' + k];
     for (const tr of TRAITS) t.traits[tr.k] = v['tr_' + tr.k];
