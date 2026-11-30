@@ -85,8 +85,27 @@
       background: linear-gradient(#0000, #000a);
     }
 
+    #tools .set { /* yard = nobody picked, one = a turtle is picked */
+      display: contents;
+    }
+
+    #tools [hidden] {
+      display: none;
+    }
+
+    #tools button[data-act="vet"] {
+      background: #ffd84a;
+      color: #2c3320;
+    }
+
+    #tools button[data-act="vet"].poor {
+      background: #fff3;
+      color: #fffa;
+    }
+
     #tools button {
       flex: 1;
+      min-width: 0;
       max-width: 86px;
       border: 0;
       border-radius: 18px;
@@ -100,9 +119,19 @@
 
     #tools button span {
       display: block;
+      white-space: nowrap;
       font-size: 11px;
       font-weight: 600;
       letter-spacing: .03em;
+    }
+
+    #tools .one span {
+      letter-spacing: -.02em;
+    }
+
+    #tools button[data-act="vet"] span {
+      font-size: 10px;
+      line-height: 12px;
     }
 
     #tools button.on {
@@ -127,7 +156,7 @@
       white-space: nowrap;
       padding: 4px 10px;
       cursor: pointer;
-      max-width: calc(100vw - 130px);
+      max-width: calc(100vw - 210px); /* clear of the stars on the left and the ✏️ ☰ buttons on the right */
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -213,11 +242,19 @@
   gap: 6px;
 }
 
+#top-btns {
+  display: flex;
+  gap: 6px;
+}
+
+#arrange-btn,
 #menu-pill {
   position: relative;
+  min-width: 40px;
+  min-height: 34px;
   border: 0;
   border-radius: 14px;
-  padding: 5px 12px;
+  padding: 5px 10px;
   background: #0006;
   color: #fff;
   font-size: 14px;
@@ -226,6 +263,12 @@
   -webkit-backdrop-filter: blur(6px);
 }
 
+#arrange-btn.on {
+  background: #fffd;
+  box-shadow: 0 0 0 3px #b8f08c;
+}
+
+#arrange-btn:active,
 #menu-pill:active {
   transform: scale(.95);
 }
@@ -755,36 +798,71 @@
       opacity: .45;
     }
 
-    #arrange-done {
+    #arrangebar {
       position: fixed;
-      left: 50%;
-      transform: translateX(-50%);
-      bottom: calc(env(safe-area-inset-bottom) + 96px);
-      border: 0;
-      border-radius: 16px;
-      padding: 10px 18px;
-      background: #5d8a3a;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 8px 10px calc(env(safe-area-inset-bottom) + 12px);
+      display: grid;
+      gap: 6px;
+      justify-items: center;
+      background: linear-gradient(#0000, #000a 30%);
+      z-index: 5;
+    }
+
+    #arrangebar .info {
+      max-width: 94vw;
       color: #fff;
-      font-size: 16px;
-      font-weight: 700;
-      box-shadow: 0 4px 14px #0006;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+      text-shadow: 0 1px 3px #000a;
     }
 
-    #arrange-rot {
-      position: fixed; left: calc(50% + 120px); bottom: calc(env(safe-area-inset-bottom) + 96px);
-      border: 0; border-radius: 16px; padding: 10px 14px; background: #5d8a3a; color: #fff;
-      font-size: 16px; font-weight: 700; box-shadow: 0 4px 14px #0006;
+    #arrangebar .row {
+      width: min(420px, 100%);
+      display: grid;
+      grid-template-columns: 1fr 1.3fr 1fr;
+      gap: 8px;
     }
 
-    #arrange-col {
-      position: fixed; right: calc(50% + 120px); bottom: calc(env(safe-area-inset-bottom) + 96px);
-      border: 0; border-radius: 16px; padding: 10px 14px; background: #5d8a3a; color: #fff;
-      font-size: 16px; font-weight: 700; box-shadow: 0 4px 14px #0006;
+    #arrangebar button {
+      border: 0;
+      border-radius: 18px;
+      padding: 8px 4px 6px;
+      background: #fff3;
+      color: #fff;
+      font-size: 24px;
+      line-height: 1.1;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
     }
 
-    #arrange-col[hidden],
-    #arrange-rot[hidden],
-    #arrange-done[hidden] {
+    #arrangebar button span {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .03em;
+    }
+
+    #arrangebar button.done {
+      background: #5d8a3a;
+    }
+
+    #arrangebar button.del:not(:disabled) {
+      background: #c0392bdd;
+    }
+
+    #arrangebar button:disabled {
+      opacity: .4;
+    }
+
+    #arrangebar button:active:not(:disabled) {
+      transform: scale(.94);
+    }
+
+    #arrangebar[hidden] {
       display: none;
     }
 
@@ -1769,7 +1847,8 @@ body.visiting #stars,
 body.visiting #menu-wrap,
 body.visiting #tools,
 body.visiting #toybar,
-body.visiting #paintbar {
+body.visiting #paintbar,
+body.visiting #arrangebar {
   visibility: hidden;
 }
   </style>
@@ -1792,7 +1871,10 @@ body.visiting #paintbar {
   <div id="stage"></div>
   <button id="stars">⭐ 0</button>
   <div id="menu-wrap">
-  <button id="menu-pill" type="button" aria-expanded="false" aria-controls="pill-drawer">☰ Menu</button>
+  <div id="top-btns">
+    <button id="arrange-btn" type="button" aria-label="Arrange yard" aria-pressed="false" title="Arrange yard">✏️</button>
+    <button id="menu-pill" type="button" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="pill-drawer">☰</button>
+  </div>
   <div id="pill-drawer" hidden>
     <button id="book-btn" type="button">📖 Collection <span class="badge" data-for="book"></span></button>
     <button id="jobs-btn" type="button">📋 Today's jobs <span class="badge" data-for="jobs"></span></button>
@@ -1897,9 +1979,11 @@ body.visiting #paintbar {
     <div class="row"><span class="info"></span><button class="unlock" hidden></button><button
         class="brush">Brush</button><button class="done">✓ Done</button></div>
   </div>
-  <button id="arrange-done" hidden>✓ Done arranging</button>
-  <button id="arrange-rot" hidden title="Rotate (R)">⟳</button>
-  <button id="arrange-col" hidden title="Change furniture colour (C)">🎨</button>
+  <div id="arrangebar" hidden>
+    <div class="info"></div>
+    <div class="row"><button class="col" type="button" title="Change furniture colour (C)">🎨<span>Colour</span></button><button
+        class="done" type="button">✓<span>Done</span></button><button class="del" type="button" title="Delete (Del)">🗑️<span>Delete</span></button></div>
+  </div>
   <div id="wild" hidden>
     <canvas id="wild-c"></canvas>
     <div id="wild-top"><button id="wild-close">← Home</button><span id="wild-nets"></span></div>
@@ -1962,11 +2046,21 @@ body.visiting #paintbar {
     </div>
   </div>
   <div id="tools">
-    <button data-mode="walk" class="on">👆<span>Call</span></button>
-    <button data-mode="food">🥬<span>Feed</span></button>
-    <button data-act="water">💧<span>Water</span></button>
-    <button data-mode="clean">🧹<span>Clean</span></button>
-    <button data-mode="play">🎾<span>Play</span></button>
+    <div class="set yard">
+      <button data-act="list">🐢<span>Turtles</span></button>
+      <button data-mode="food">🥬<span>Feed</span></button>
+      <button data-act="water">💧<span>Water</span></button>
+      <button data-mode="clean">🧹<span>Clean</span></button>
+      <button data-mode="play">🎾<span>Play</span></button>
+    </div>
+    <div class="set one" hidden>
+      <button data-act="call">👆<span>Call</span></button>
+      <button data-act="pet">🤚<span>Pet</span></button>
+      <button data-act="bath">🛁<span>Bath</span></button>
+      <button data-act="stats">📊<span>Stats</span></button>
+      <button data-act="vet" hidden>💊<span></span></button>
+      <button data-act="deselect">✖️<span>Deselect</span></button>
+    </div>
   </div>
   <script type="module" src="js/game.js"></script>
 <script>
@@ -1983,7 +2077,7 @@ body.visiting #paintbar {
   function setOpen(open) {
     drawer.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.textContent = open ? '✕ Close' : '☰ Menu';
+    toggle.textContent = open ? '✕' : '☰';
   }
 
   function syncBadges() {
@@ -1997,6 +2091,7 @@ body.visiting #paintbar {
     toggle.classList.toggle('has-ready', hasAlert);
   }
 
+  document.getElementById('arrange-btn').addEventListener('click', () => setOpen(false));
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
     setOpen(drawer.hidden);

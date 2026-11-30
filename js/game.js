@@ -246,9 +246,10 @@ function pickTint(others) { // best of a few random tints: the one least like th
   }
   return best;
 }
+const VET_COST = 40;
 const SICK = 35; // health below this = sick
-let turtles = [], sel = null, picked = true; // sel = last turtle picked; picked = it's currently selected
-const isPicked = () => picked || turtles.length < 2;
+let turtles = [], sel = null, picked = false; // sel = last turtle picked; picked = it's currently selected
+const isPicked = () => picked || turtles.length < 2; // a lone turtle always counts for the label, bars and tap-to-call; the toolbar goes by picked alone
 let T = null, S = MIN_S, st = null;
 function use(t) { T = t; S = t.S; st = t.st; }
 // Personality: each trait is 0..1 (shown as 1-5 dots). Rolled once when a turtle is adopted.
@@ -342,9 +343,9 @@ const zMin = () => Math.min(W / YW, viewH() / YH);   // zoomed all the way out =
 // Every device gets the same yard; bigger screens just zoom in further.
 const STD_BASE = { w: 375, h: 677 };
 const zMax = () => 2.5 * Math.max(1, Math.min(W / STD_BASE.w, viewH() / STD_BASE.h));
-function measureBottom() { // the visible yard ends at the toolbar, or at the paint palette while painting
+function measureBottom() { // the visible yard ends at the toolbar, or at the paint palette / arrange bar while those are open
   if (cleanView) { BOTTOM = 0; return; }
-  const el = painting ? paintbar : document.getElementById('tools');
+  const el = painting ? paintbar : arranging ? arrangebar : document.getElementById('tools');
   BOTTOM = Math.round(H - el.getBoundingClientRect().top + 6);
 }
 // Opening a turtle's stats glides the camera over and zooms in, framing it in the space above the card.
@@ -1337,6 +1338,7 @@ const bars = ['health', 'hunger', 'thirst', 'clean', 'happy'].map(k => [k, docum
 const stageEl = document.getElementById('stage');
 const starsEl = document.getElementById('stars');
 function drawHud() {
+  syncTools();
   starsEl.textContent = `⭐ ${stars}`;
   const live = turtles.filter(own);
   if (isPicked()) stageEl.textContent = `${st.health < SICK ? '🤒' : '🐢'} ${T.name} · ` + (T.growth >= 1 ? 'Adult' : `${stageOf(T.growth)} · ${Math.floor(T.growth * 100)}%`) + (st.health < SICK ? ' · sick' : '') + '  ⋯';
@@ -1950,7 +1952,7 @@ function drawTurtle(time, c = ctx) {
   const g = G(), L = look(g), wide = 1 + 0.25 * T.chub;
   const shiver = st.warm < MOOD.cold && !T.rest ? Math.sin(time * 55) * Math.max(0.6, S * 0.03) : 0; // cold: little shivers
   c.save(); c.translate(shiver, 0);
-  if (turtles.length > 1 && T === sel && picked) { // selection ring
+  if (T === sel && picked) { // selection ring
     c.strokeStyle = '#ffffffb0'; c.lineWidth = 2.5; c.setLineDash([6, 5]); c.lineDashOffset = -time * 12;
     c.beginPath(); c.ellipse(T.x, T.y, S * 1.55, S * 1.45, T.a, 0, 7); c.stroke(); c.setLineDash([]);
   }
@@ -4526,8 +4528,61 @@ const hint = document.getElementById('hint');
 let hintT;
 function say(text, ms = 1800) { hint.textContent = text; hint.classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => hint.classList.remove('show'), ms); }
 
-document.querySelectorAll('#tools button').forEach(b => b.addEventListener('click', () => {
+const yardTools = document.querySelector('#tools .yard'), oneTools = document.querySelector('#tools .one'), vetBtn = oneTools.querySelector('[data-act=vet]');
+const setMode = m => { // walk = no tool in hand: taps on the ground call the picked turtle
+  mode = m;
+  yardTools.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.mode === m));
+  renderToybar();
+};
+let toolsFor = false, vetLabel = '';
+function syncTools() { // every frame: the toolbar follows whether a turtle is picked
+  if (toolsFor !== picked) {
+    toolsFor = picked;
+    yardTools.hidden = picked; oneTools.hidden = !picked;
+    setMode('walk');
+  }
+  if (!picked) return;
+  const sick = own(sel) && sel.st.health < SICK;
+  if (vetBtn.hidden === sick) vetBtn.hidden = !sick;
+  if (!sick) return;
+  const label = up.vet > 0 ? `Use kit ×${up.vet}` : `Buy ⭐${VET_COST}`, poor = !up.vet && stars < VET_COST;
+  if (label + poor === vetLabel) return;
+  vetLabel = label + poor;
+  vetBtn.querySelector('span').textContent = label;
+  vetBtn.classList.toggle('poor', poor);
+}
+function vetTap() {
+  if (!own(sel) || !(sel.st.health < SICK)) return;
+  if (up.vet > 0) return useVet(sel, false);
+  if (stars < VET_COST) return say(`A vet kit costs ⭐${VET_COST}: you need ${Math.ceil(VET_COST - stars)} more`, 2500);
+  stars -= VET_COST; up.vet++; buzz([20, 40, 20]); snd.play('buy'); save();
+  say(`💊 Got a vet kit! Tap again to use it on ${sel.name}`, 3000);
+}
+function callTo(p) { job('call'); wakeUp(sel); sel.userTarget = { x: p.x, y: p.y }; sel.eat = null; sel.drinkT = 0; sel.outing = null; }
+function dropFood(p) {
+  if (foods.filter(f => f.slot === undefined).length >= 6) return say('That\'s plenty of food!');
+  const type = foodType;
+  const bites = type === 'berry' ? 2 : 3;
+  const f = { x: p.x, y: p.y, type, bites, max: bites, rot: rand(0, 6), t: Date.now() }; keepInYard(f); foods.push(f); job('snack'); snd.play('drop');
+  buzz(8);
+}
+const turtleActs = {
+  call: () => { const p = { x: cam.x, y: cam.y }; keepInYard(p); emit(p.x, p.y, 'tap'); say(`Come here, ${sel.name}!`); callTo(p); }, // to the middle of the view; tapping the ground calls them there instead,
+  pet: () => pet(sel),
+  bath: () => (needsWash(sel) ? wash(sel) : say(`${sel.name} is already clean ✨`)),
+  stats: () => openStats(),
+  vet: vetTap,
+  deselect: () => deselect(),
+};
+oneTools.addEventListener('click', e => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (!act) return;
+  snd.play('click'); turtleActs[act]();
+});
+
+yardTools.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
   snd.play('click');
+  if (b.dataset.act === 'list') return openRoster();
   if (b.dataset.act === 'water') {
     if (bowl.level < 0.5 && waterStarCool <= 0) { earn(1, bowl.x, bowl.y - bowl.r - 10); waterStarCool = 60; }
     bowl.level = 1; bowl.fill = 1; up.algae = 0; buzz(15); job('water'); snd.play('pour');
@@ -4541,12 +4596,12 @@ document.querySelectorAll('#tools button').forEach(b => b.addEventListener('clic
     return say(foodType === 'berry' ? 'Berries 🍓 sweet treats, but too many make a chubby turtle' : 'Lettuce 🥬 healthy everyday food', 2600);
   }
   endPaint();
-  mode = b.dataset.mode;
+  const next = mode === b.dataset.mode ? 'walk' : b.dataset.mode; // tap Clean or Play again to put it away
   placing = null; endArrange();
-  document.querySelectorAll('#tools button').forEach(x => x.classList.toggle('on', x === b));
-  say({ walk: turtles.length > 1 ? (isPicked() ? `Tap to call ${sel.name} · tap ${sel.name} again to deselect` : 'Tap a turtle to pick it') : 'Tap to call your turtle · tap him to pet', food: `Tap to drop ${foodType === 'berry' ? 'berries' : 'lettuce'} · tap Feed again to switch`, clean: 'Tap the messes to scoop them', play: 'Tap to toss the ball · flick it' }[mode]);
-  if (mode === 'play' && !ball) ball = makeBall(cam.x, cam.y);
-  renderToybar();
+  if (next === 'walk') return setMode(next);
+  say({ food: `Tap to drop ${foodType === 'berry' ? 'berries' : 'lettuce'} · tap Feed again to switch`, clean: 'Tap the messes to scoop them', play: 'Tap to toss the ball · flick it' }[next]);
+  if (next === 'play' && !ball) ball = makeBall(cam.x, cam.y);
+  setMode(next);
 }));
 
 // ---------- toy picker (Play mode) ----------
@@ -4601,9 +4656,9 @@ cv.addEventListener('pointerdown', e => {
   const p = s2w(e.clientX, e.clientY);
   if (painting) { gest = { kind: 'paint' }; lastPaint = p; paintBroke = false; paintAt(p); return; }
   if (arranging) { // grab the nearest movable thing under the finger
-    if (canSpin(lastGrab) && dist(p, knob(lastGrab)) < 22 / cam.z + 8) { gest = { kind: 'spin', o: lastGrab }; return; }
+    if (canSpin(lastGrab) && dist(p, knob(lastGrab)) < 22 / cam.z + 8) { gest = { kind: 'spin', o: lastGrab, side: knobSide(lastGrab) }; return; }
     const o = movables().filter(o => dist(p, o) < hitR(o) + 10 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
-    if (o) { lastGrab = o; gest = { kind: 'move', o, dx: o.x - p.x, dy: o.y - p.y, sx: e.clientX, sy: e.clientY, moved: false }; return; }
+    if (o) { lastGrab = o; renderArrange(); gest = { kind: 'move', o, dx: o.x - p.x, dy: o.y - p.y, sx: e.clientX, sy: e.clientY, moved: false }; return; }
   }
   const hit = mode === 'play' && balls.find(b => dist(p, b) < b.r + 22 / cam.z);
   if (!visit && hit && !placing) {
@@ -4625,7 +4680,7 @@ cv.addEventListener('pointermove', e => {
     lastPaint = p;
   } else if (gest.kind === 'spin') {
     const p = s2w(e.clientX, e.clientY), o = gest.o;
-    o.rot = Math.atan2(p.y - o.y, p.x - o.x);
+    o.rot = Math.atan2(p.y - o.y, p.x - o.x) + (gest.side < 0 ? Math.PI : 0);
   } else if (gest.kind === 'move') {
     const p = s2w(e.clientX, e.clientY);
     if (Math.hypot(e.clientX - gest.sx, e.clientY - gest.sy) > 6) gest.moved = true;
@@ -4661,17 +4716,10 @@ function pointerEnd(e) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   if (gest?.kind === 'ball') endDrag();
-  else if (gest?.kind === 'move' && !gest.moved && gest.o.kind === 'deco' && e.type === 'pointerup') {
-    const o = gest.o;
-    const pk = powerOfDeco(o.type);
-    askConfirm(`Remove this ${DECOS[o.type].name.toLowerCase()}?`,
-      pk ? `This yard will lose its power ${POWERS[pk].icon} ${POWERS[pk].name}. You can place it again any time from the 📖 book.` : "You won't get the stars back.",
-      'Remove', () => { objs = objs.filter(x => x !== o); emit(o.x, o.y, 'sparkle', 6); save(); });
-  }
   else if (gest?.kind === 'yardswipe') { if (e.type === 'pointerup') swipeEnd(e.clientX - gest.sx, performance.now() - gest.t0); else swipeCancel(); }
   else if (gest?.kind === 'maybe' && e.type === 'pointerup') {
     if (!visit) tap(s2w(e.clientX, e.clientY));
-    else if (visit.brought && !visit.pending) { // tap to call the turtle you brought, like the Call button at home
+    else if (visit.brought && !visit.pending) { // tap to call the turtle you brought, like tapping the ground at home
       const p = s2w(e.clientX, e.clientY);
       relay(visit.host, { k: 'go', x: Math.round(p.x), y: Math.round(p.y) });
       emit(p.x, p.y, 'sparkle', 6); say(`🐢 Come here, ${visit.brought}!`, 1500);
@@ -4695,33 +4743,81 @@ const nameOf = o => o === bowl ? BOWLS[up.bowl].name : o.kind === 'feeder' ? FEE
 const HIT = { pond: 100, log: 75, hut: HUT.r, garden: 55, mud: 60, slide: 75, mirror: 32, lamp: 30, feeder: 30, deco: 24, mossbed: 70, fog: 30, cave: 120, birdfeeder: 28, bughotel: 28 };
 const hitR = o => (o === bowl ? bowl.r : o.kind === 'deco' && DECOS[o.type]?.hit ? DECOS[o.type].hit : ROCKS[o.kind] ? rockDims(o).rx * 0.85 : o.kind === 'garden' ? gardenCols() * SLOT / 2 + 10 : (HIT[o.kind] || 30) * sizeK(o.kind));
 const movables = () => [bowl, ...objs, ...(up.farm?.hives || [])]; // beehives can be dragged too
-const doneBtn = document.getElementById('arrange-done'), rotBtn = document.getElementById('arrange-rot'), colBtn = document.getElementById('arrange-col');
-let lastGrab = null; // the thing the ⟳ button turns
+const arrangebar = document.getElementById('arrangebar'), arrangeBtn = document.getElementById('arrange-btn');
+const arrCol = arrangebar.querySelector('.col'), arrDel = arrangebar.querySelector('.del');
+let lastGrab = null; // the thing picked while arranging: what 🎨, 🗑️ and the ↻ handle act on
 const canSpin = o => o && objs.includes(o) && !standsUp(o);
-const knob = o => wld(o, hitR(o) + 26, 0); // drag this handle to turn freely
+const canDelete = o => o && o.kind === 'deco' && objs.includes(o);
+const furnOf = o => (canDelete(o) ? DECOS[o.type]?.furn : null);
+const knobSide = o => { // the handle flips to the other side when it would land outside the fence
+  if (gest?.kind === 'spin') return gest.side;
+  const k = wld(o, hitR(o) + 26, 0);
+  return k.x < 0 || k.y < 0 || k.x > YW || k.y > YH ? -1 : 1;
+};
+const knob = o => wld(o, knobSide(o) * (hitR(o) + 26), 0); // drag this handle to turn freely
 function spun(o, f) { // draw o turned by its saved rotation
   if (!o.rot || standsUp(o)) return f();
   ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rot); ctx.translate(-o.x, -o.y); f(); ctx.restore();
 }
 function spinGrab() {
-  if (!canSpin(lastGrab)) return say('Drag something first, then drag its ◯ handle (or tap ⟳) to turn it', 2500);
+  if (!canSpin(lastGrab)) return;
   lastGrab.rot = ((lastGrab.rot || 0) + Math.PI / 4) % (Math.PI * 2); emit(lastGrab.x, lastGrab.y, 'sparkle', 4); buzz(8);
 }
-rotBtn.onclick = spinGrab;
-function recolorGrab() { // next colour for the piece of furniture you last touched
-  const d = lastGrab && objs.includes(lastGrab) && lastGrab.kind === 'deco' && DECOS[lastGrab.type]?.furn;
-  if (!d) return say('Drag a piece of furniture first, then tap 🎨 to change its colour', 2500);
+function recolorGrab() { // next colour for the picked piece of furniture
+  const d = furnOf(lastGrab);
+  if (!d) return;
   lastGrab.col = (furnIdx(lastGrab) + 1) % FURN_PAL[d].length;
   emit(lastGrab.x, lastGrab.y, 'sparkle', 6); buzz(8);
 }
-colBtn.onclick = recolorGrab;
-addEventListener('keydown', e => { if (arranging && (e.key === 'r' || e.key === 'R')) spinGrab(); if (arranging && (e.key === 'c' || e.key === 'C')) recolorGrab(); });
-function startArrange() {
-  arranging = true; placing = null; shop.hidden = true; doneBtn.hidden = rotBtn.hidden = colBtn.hidden = false; lastGrab = null;
-  say('Drag things to move them · drag the ◯ handle (or ⟳ / R) to turn them · 🎨 recolours furniture · tap a decoration to remove it', 4500);
+// Half of what the newest one of its kind cost (some get pricier the more you have). Collection rewards were free.
+const refundOf = o => { const d = DECOS[o.type]; return d.cost ? Math.floor((d.cost + (d.step || 0) * (decoN(o.type) - 1)) / 2) : 0; };
+function deleteGrab() {
+  const o = lastGrab;
+  if (!canDelete(o) || !namer.hidden) return;
+  const pk = powerOfDeco(o.type), back = refundOf(o);
+  askConfirm(`Delete this ${DECOS[o.type].name.toLowerCase()}?`,
+    pk ? `This yard will lose its power ${POWERS[pk].icon} ${POWERS[pk].name}. You can place it again any time from the 📖 book.` : `You'll get ⭐${back} back.`,
+    'Delete', () => {
+      if (!canDelete(o)) return;
+      objs = objs.filter(x => x !== o);
+      if (back) { stars += back; parts.push({ x: o.x, y: o.y, kind: 'star', text: `+${back}⭐`, t: 0, life: 1.3, vx: 0, vy: -28 }); } // not earn(): a Star Shower doesn't double refunds
+      emit(o.x, o.y, 'sparkle', 6); snd.play('drop'); buzz(12);
+      if (lastGrab === o) lastGrab = null;
+      renderArrange(); if (pk) renderPowers(); save();
+    });
 }
-function endArrange() { if (!arranging) return; arranging = false; doneBtn.hidden = rotBtn.hidden = colBtn.hidden = true; save(); }
-doneBtn.onclick = endArrange;
+function renderArrange() {
+  const o = lastGrab, del = canDelete(o), back = del ? refundOf(o) : 0;
+  arrangebar.querySelector('.info').textContent = !o ? 'Drag things to move them · tap one to pick it'
+    : (up.farm?.hives?.includes(o) ? 'Beehive' : nameOf(o)) + (canSpin(o) ? ' · drag ↻ to turn it' : ' · drag to move it');
+  arrCol.disabled = !furnOf(o); arrDel.disabled = !del;
+  arrDel.querySelector('span').textContent = back ? `Delete +⭐${back}` : 'Delete';
+}
+arrCol.onclick = recolorGrab;
+arrDel.onclick = deleteGrab;
+arrangebar.querySelector('.done').onclick = () => endArrange();
+arrangeBtn.onclick = () => { snd.play('click'); if (arranging) endArrange(); else startArrange(); };
+addEventListener('keydown', e => {
+  if (!arranging || !namer.hidden) return;
+  if (e.key === 'r' || e.key === 'R') spinGrab();
+  if (e.key === 'c' || e.key === 'C') recolorGrab();
+  if (e.key === 'Delete') deleteGrab();
+});
+function startArrange() {
+  endPaint();
+  arranging = true; placing = null; lastGrab = null; shop.hidden = true; toybar.hidden = true;
+  toolsEl.style.display = 'none'; // the arrange bar takes the toolbar's place
+  arrangebar.hidden = false; arrangeBtn.classList.add('on'); arrangeBtn.setAttribute('aria-pressed', 'true');
+  renderArrange(); measureBottom(); clampCam();
+}
+function endArrange() {
+  if (!arranging) return;
+  arranging = false; lastGrab = null; gest = null;
+  arrangebar.hidden = true; arrangeBtn.classList.remove('on'); arrangeBtn.setAttribute('aria-pressed', 'false');
+  toolsEl.style.display = '';
+  measureBottom(); clampCam(); renderToybar(); save();
+}
+const needsWash = t => t.releasing === undefined && (t.mud > 0 || t.st.clean < 90); // a wash earns stars, so only a dirty turtle counts
 function wash(t) {
   if (t.mud > 0) job('wash');
   t.mud = 0; t.st.clean = 100; buzz(12);
@@ -4741,7 +4837,7 @@ function tap(p) {
     placing = null; save();
     return;
   }
-  if (arranging) return;
+  if (arranging) { lastGrab = null; renderArrange(); return; } // tap empty ground to let go
   const grab = Math.max(30, 22 / cam.z); // easy to tap even when zoomed out
   const magic = objs.find(o => o.kind === 'deco' && powerOfDeco(o.type) && dist(o, { x: p.x, y: p.y + 20 }) < Math.max(34, 26 / cam.z));
   if (magic) return usePower(powerOfDeco(magic.type)); // tap a set decoration to use its power
@@ -4750,20 +4846,15 @@ function tap(p) {
   if (loot.gift && dist(loot.gift, p) < grab + 6) return openGift();
   const pc = loot.parcels.find(q => q.x !== undefined && dist(q, p) < grab + 6);
   if (pc) return openParcel(pc);
-  if (p.x < 0 || p.y < 0 || p.x > YW || p.y > YH) { if (isPicked() && turtles.length > 1) deselect(); return; }
+  if (p.x < 0 || p.y < 0 || p.x > YW || p.y > YH) { if (picked) deselect(); return; }
   const hitT = turtles.filter(t => t.releasing === undefined && dist(p, t) < t.S * 1.2 + 8 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
-  if (hitT && mode === 'clean' && (hitT.mud > 0 || hitT.st.clean < 90)) return wash(hitT);
+  if (hitT && mode === 'clean' && needsWash(hitT)) return wash(hitT);
   if (hitT && hitT === sel && picked && turtles.length > 1) return deselect(); // tap the picked turtle again to let go
   if (hitT) return pet(hitT);
   if (mode === 'walk' && !isPicked()) say('Tap a turtle to pick it, then tap to call it');
-  else if (mode === 'walk') { job('call'); wakeUp(sel); sel.userTarget = { x: p.x, y: p.y }; sel.eat = null; sel.drinkT = 0; sel.outing = null; }
-  else if (mode === 'food') {
-    if (foods.filter(f => f.slot === undefined).length >= 6) return say('That\'s plenty of food!');
-    const type = foodType;
-    const bites = type === 'berry' ? 2 : 3;
-    const f = { x: p.x, y: p.y, type, bites, max: bites, rot: rand(0, 6), t: Date.now() }; keepInYard(f); foods.push(f); job('snack'); snd.play('drop');
-    buzz(8);
-  } else if (mode === 'clean') {
+  else if (mode === 'walk') callTo(p);
+  else if (mode === 'food') dropFood(p);
+  else if (mode === 'clean') {
     const hit = poops.filter(q => dist(q, p) < Math.max(26, 30 / cam.z));
     if (!hit.length) return say(poops.length ? 'Tap right on a mess' : 'All clean! ✨');
     poops = poops.filter(q => !hit.includes(q));
@@ -4876,8 +4967,8 @@ document.getElementById('away-ok').onclick = () => { document.getElementById('aw
 
 // ---------- tap the name label: rename or release ----------
 const menu = document.getElementById('menu');
-stageEl.addEventListener('click', () => {
-  if (!isPicked()) return openRoster();
+stageEl.addEventListener('click', () => (isPicked() ? openStats() : openRoster()));
+function openStats() {
   menu.querySelector('.title').innerHTML = `${turtleThumb(sel, 56)}${esc(sel.name)}`;
   menu.querySelector('.persona').textContent = personality(sel.traits);
   const mi = morphInfo(sel);
@@ -4900,7 +4991,7 @@ stageEl.addEventListener('click', () => {
   document.getElementById('m-close').textContent = sel.guest ? 'Close' : 'Cancel';
   menu.hidden = false;
   focusTurtle(sel);
-});
+}
 menu.addEventListener('click', e => { if (e.target === menu) menu.hidden = true; });
 
 // ---------- nobody picked: tap "N turtles" for a list of everyone ----------
@@ -5025,7 +5116,7 @@ const shop = document.getElementById('shop'), shopList = document.getElementById
 let shopRows = [];
 function newObj(kind) { const o = { kind, x: cam.x, y: cam.y }; keepInYard(o); objs.push(o); return o; }
 function startPlacing(o) {
-  placing = o; shop.hidden = true;
+  endArrange(); placing = o; shop.hidden = true;
   say(`Tap where the ${nameOf(o).toLowerCase()} should go`, 4000);
 }
 function buildShop() {
@@ -5041,7 +5132,6 @@ function buildShop() {
     : { icon: '🏡', name: `${YARDS[up.yard].name} yard`, desc: 'The biggest yard there is.', done: 'Maxed' });
   if (yards.length < MAX_YARDS) rows.push({ icon: '🏞️', name: 'Build another yard', desc: `A brand-new yard with its own upgrades, and a free hatchling to start it. You have ${yards.length}.`, cost: yardCost(), buy: buildYard });
   rows.push({ icon: '🖌️', name: 'Paint the ground', desc: 'Grass, flowers, paths and water in any shape you like. A few ⭐ per tile.', action: startPaint, btn: 'Paint' });
-  rows.push({ icon: '✋', name: 'Arrange yard', desc: 'Drag things to new spots. Tap a decoration to remove it.', action: startArrange, btn: 'Arrange' });
   rows.push({ sec: '🤖 Care & automation' });
   rows.push(bNext
     ? { icon: bNext.refill ? '⛲' : '🥣', name: bNext.name, desc: bNext.refill > 1 ? 'Twice the water, refills twice as fast. Built for a crowd.' : bNext.refill ? 'Refills itself, even while you\'re away.' : 'Holds twice as much water.', cost: bNext.cost, buy: () => { up.bowl++; applyYard(); } }
@@ -5058,7 +5148,7 @@ function buildShop() {
       : { icon: '🦀', name: 'Crab crew', desc: 'Four crabs on poop patrol.', done: 'Maxed' });
   rows.push(objOf('lamp') ? sizeRow('lamp', AUTO.lamp)
     : { icon: AUTO.lamp.icon, name: AUTO.lamp.name, desc: AUTO.lamp.desc, cost: AUTO.lamp.cost, buy: () => startPlacing(newObj('lamp')) });
-  rows.push({ icon: '💊', name: 'Vet kit', desc: `Cures sickness instantly, and saves a turtle that's about to die. You have ${up.vet}.`, cost: 40, buy: () => { up.vet++; say('Vet kits are used from a turtle\'s menu (tap its name)', 3000); } });
+  rows.push({ icon: '💊', name: 'Vet kit', desc: `Cures sickness instantly, and saves a turtle that's about to die. You have ${up.vet}.`, cost: VET_COST, buy: () => { up.vet++; say('Pick a sick turtle to use a vet kit 💊', 3000); } });
   rows.push({ sec: '🌱 Farm' });
   for (const [k, C] of Object.entries(CROPS)) rows.push({ icon: C.icon, name: `${C.name} seeds`, desc: `${C.pack} seeds. Plant on Plowed soil (🖌️ paint brush), ripe in ${C.h}h, turtles eat ripe ones for ⭐${C.stars}.${farm().seeds[k] ? ` You have ${farm().seeds[k]}.` : ''}`, cost: C.cost, buy: () => buySeeds(k) });
   rows.push(farm().hives.length < MAX_HIVES
@@ -5098,7 +5188,7 @@ function buildShop() {
   rows.push({ sec: '🛋️ Furniture' });
   for (const [k, dd] of Object.entries(FURN)) {
     const n = decoN(k), nc = FURN_PAL[dd.furn].length;
-    rows.push({ icon: dd.icon, name: dd.name, desc: `${dd.desc} ${dd.light ? 'Glows at night. ' : ''}${nc} colours: tap 🎨 while arranging.${n ? ` You have ${n}.` : ''}`, cost: dd.cost,
+    rows.push({ icon: dd.icon, name: dd.name, desc: `${dd.desc} ${dd.light ? 'Glows at night. ' : ''}${nc} colours: tap ✏️, then 🎨.${n ? ` You have ${n}.` : ''}`, cost: dd.cost,
       buy: () => { const o = newObj('deco'); o.type = k; o.seed = Math.random(); o.col = Math.floor(Math.random() * nc); startPlacing(o); } });
   }
   wildShopRows(rows);
@@ -5679,7 +5769,7 @@ function yardWorth(y) {
 function gameWorth() {
   let w = stars + closetWorth() + YARD_COSTS.slice(0, yards.length - 1).reduce((a, c) => a + c, 0);
   yards.forEach((y, j) => { w += yardWorth(j === yardIdx ? (visit?.home || packYard()) : y); });
-  w += up.toys.reduce((a, k) => a + (TOYS[k]?.cost || 0), 0) + up.brushes.reduce((a, k) => a + (GROUND[k]?.cost || 0), 0) + up.vet * 40;
+  w += up.toys.reduce((a, k) => a + (TOYS[k]?.cost || 0), 0) + up.brushes.reduce((a, k) => a + (GROUND[k]?.cost || 0), 0) + up.vet * VET_COST;
   for (const [id, n] of Object.entries(loot.found)) if (ITEMS[id]) w += FIND_WORTH[ITEMS[id].rar] * n;
   return Math.round(w);
 }
@@ -6247,14 +6337,25 @@ function frameBody(now) {
   for (const o of trs) if (inView(o, treeLook(o).R + 40, v)) drawTree(o, time);
   drawAirLife(v);
   if (lamp && inView(lamp, 40, v)) drawLamp(lamp, time);
-  ctx.setLineDash([8 / cam.z, 6 / cam.z]); ctx.lineDashOffset = -time * 20; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 / cam.z;
-  if (placing) { ctx.beginPath(); ctx.arc(placing.x, placing.y, 70, 0, 7); ctx.stroke(); }
-  if (arranging) for (const o of movables()) { ctx.beginPath(); ctx.arc(o.x, o.y, hitR(o) + 6, 0, 7); ctx.stroke(); }
-  if (arranging && canSpin(lastGrab)) { const k = knob(lastGrab); ctx.beginPath(); ctx.moveTo(lastGrab.x, lastGrab.y); ctx.lineTo(k.x, k.y); ctx.stroke(); ctx.beginPath(); ctx.arc(k.x, k.y, 12 / cam.z + 4, 0, 7); ctx.stroke(); }
-  ctx.setLineDash([]);
   drawNight(dk);
   drawFlies(dk);
   worldTransform();
+  ctx.setLineDash([8 / cam.z, 6 / cam.z]); ctx.lineDashOffset = -time * 20; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 / cam.z;
+  if (placing) { ctx.beginPath(); ctx.arc(placing.x, placing.y, 70, 0, 7); ctx.stroke(); }
+  if (arranging) {
+    for (const o of movables()) if (o !== lastGrab) { ctx.beginPath(); ctx.arc(o.x, o.y, hitR(o) + 6, 0, 7); ctx.stroke(); }
+    if (lastGrab) { // the picked thing: a solid gold ring, and a handle if it can turn
+      ctx.setLineDash([]); ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 4 / cam.z;
+      ctx.beginPath(); ctx.arc(lastGrab.x, lastGrab.y, hitR(lastGrab) + 6, 0, 7); ctx.stroke();
+      if (canSpin(lastGrab)) {
+        const k = knob(lastGrab), r = 12 / cam.z + 4;
+        ctx.beginPath(); ctx.moveTo(lastGrab.x, lastGrab.y); ctx.lineTo(k.x, k.y); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(k.x, k.y, r, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2c4020'; ctx.font = `bold ${r * 1.4}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', k.x, k.y);
+      }
+    }
+  }
+  ctx.setLineDash([]);
   drawParts(dt);
   use(sel);
   drawHud();
