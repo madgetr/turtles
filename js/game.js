@@ -276,6 +276,8 @@ function personality(tr) {
   return notable.length ? notable.map(x => (x.v > 0.5 ? x.d.hi : x.d.lo)).join(' · ') : 'Easygoing';
 }
 
+const VICE_KEYS = ['thief', 'bumper', 'tipper'], LESSONS = 6, LESSONS_A_DAY = 3; // mischief (see VICES)
+function cleanVices(v) { return Object.fromEntries(VICE_KEYS.filter(k => v?.[k] > 0).map(k => [k, clamp(+v[k], 0, LESSONS)])); }
 function makeTurtle(o = {}) {
   const t = {
     x: 200, y: 400, a: -Math.PI / 2, v: 0,
@@ -294,6 +296,7 @@ function makeTurtle(o = {}) {
   t.st = { hunger: 80, thirst: 80, happy: 70, clean: 100, health: 100, social: 80, energy: 85, warm: 90, ...(o.st || {}) }; // last three are hidden moods
   t.chub = o.chub || 0; t.diet = o.diet || []; // chub: 0 = trim, 1 = very round; diet = last few foods eaten
   t.traits = { ...randomTraits(), ...(o.traits || {}) };
+  t.vices = cleanVices(t.vices); // lessons learned per kind of mischief
   t.S = sizeFor(t.growth);
   return t;
 }
@@ -545,7 +548,7 @@ function paintYard(c, v) { // everything in the yard that never moves, for world
 // v3 keeps several yards. The yard on screen lives in the usual globals; the others are stored packed.
 // Older saves (v2, v1) are read once and become "My Yard"; the v2 save is left untouched as a backup.
 const SAVE3 = 'turtle-save-v3', SAVE = 'turtle-save-v2', OLD_SAVE = 'turtle-save-v1';
-const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'acc'];
+const KEEP = ['name', 'tint', 'traits', 'st', 'x', 'y', 'a', 'gut', 'growth', 'mud', 'chub', 'diet', 'born', 'arrived', 'morph', 'acc', 'vices', 'lessons'];
 let yards = [null], yardIdx = 0, yardName = 'My Yard';
 const packTurtle = t => Object.fromEntries(KEEP.map(k => [k, t[k]]));
 let wildPool = [], wildNets = [0, 0, 0], strayDone = -1; // released + native wild turtles (shared across yards), nets owned per tier
@@ -885,7 +888,7 @@ function emit(x, y, kind, n = 1) {
     if (kind === 'drop') { p.vx = rand(-60, 60); p.vy = rand(-60, 60); p.life = 0.6; }
     if (kind === 'ripple') { p.vx = p.vy = 0; p.life = 0.8; }
     if (kind === 'sparkle') { p.vx = rand(-70, 70); p.vy = rand(-70, 70); p.life = 0.7; }
-    if (kind === 'heart' || kind === 'grr' || kind === 'note' || kind === 'zzz') { p.life = 1.4; p.vx = rand(-15, 15); }
+    if (kind === 'heart' || kind === 'grr' || kind === 'idea' || kind === 'note' || kind === 'zzz') { p.life = 1.4; p.vx = rand(-15, 15); }
     if (kind === 'mud') { p.vx = rand(-50, 50); p.vy = rand(-50, 50); p.life = 0.6; }
     parts.push(p);
   }
@@ -895,7 +898,7 @@ function emit(x, y, kind, n = 1) {
 function goalFor() {
   if (T.userTarget) return { p: T.userTarget, reach: 12, by: 'body', arrive: () => { T.userTarget = null; st.happy = clamp(st.happy + 1, 0, 100); } };
   // food nobody else is already munching on
-  const free = foods.filter(f => !f.eater || f.eater === T || f.eater.eat?.f !== f);
+  const free = foods.filter(f => (!f.eater || f.eater === T || f.eater.eat?.f !== f) && !carried(f) && !leftForFriend(f));
   if (free.length && st.hunger < lerp(75, 98, T.traits.appetite)) { // picky eaters wait until they're hungrier
     const f = free.reduce((b, f) => (dist(f, T) < dist(b, T) ? f : b));
     return { p: f, reach: 12, by: 'mouth', arrive: () => { T.eat = { f, t: 0 }; f.eater = T; } };
@@ -933,7 +936,8 @@ function goalFor() {
       if (o.then === 'mirror') { T.rest = { kind: 'mirror', t: rand(5, 9) }; actStar(); }
       if (o.then === 'greet') { // say hi to a friend
         const f = o.friend;
-        if (f && dist(f, T) < (f.S + S) * 1.8) { actStar(); st.social = clamp(st.social + 12, 0, 100); f.st.social = clamp(f.st.social + 6, 0, 100); emit(T.x, T.y - S, 'heart', 2); T.a = Math.atan2(f.y - T.y, f.x - T.x); }
+        if (f && dist(f, T) < (f.S + S) * 1.8) { actStar(); st.social = clamp(st.social + 12, 0, 100); f.st.social = clamp(f.st.social + 6, 0, 100); emit(T.x, T.y - S, 'heart', 2); T.a = Math.atan2(f.y - T.y, f.x - T.x);
+          if (reformed(T, 'bumper')) { f.st.happy = clamp(f.st.happy + 5, 0, 100); f.st.social = clamp(f.st.social + 6, 0, 100); emit(f.x, f.y - f.S, 'heart', 2); } } // a gentle nuzzle
       }
       if (o.then === 'furn' && objs.includes(o.on)) {
         const v = DECOS[o.on.type].visit;
@@ -1006,7 +1010,7 @@ function pickOuting() {
     opts.push([w, () => ({ route: [wld(o, v.at[0] + rand(-1, 1) * v.sp[0], v.at[1] + rand(-1, 1) * v.sp[1])], then: 'furn', on: o })]);
   }
   const others = turtles.filter(o => o !== T && o.releasing === undefined && !o.dying);
-  if (others.length) opts.push([st.social < 40 ? 4 : 0.1 + tr.friendly * 0.3, () => { // go see a friend
+  if (others.length) opts.push([st.social < 40 ? 4 : 0.1 + tr.friendly * 0.3 + (reformed(T, 'bumper') ? 0.4 : 0), () => { // go see a friend
     const f = others.reduce((b, o) => (dist(o, T) < dist(b, T) ? o : b)), d = Math.max(1, dist(f, T)), gap = (f.S + S) * 1.1;
     return { route: [{ x: clamp(f.x + (T.x - f.x) / d * gap, 40, YW - 40), y: clamp(f.y + (T.y - f.y) / d * gap, 30, YH - 20) }], then: 'greet', friend: f };
   }]);
@@ -1040,7 +1044,8 @@ function actStar(n = 1) {
   T.actCool = 2.2; earn(n, T.x, T.y - S * 2);
 }
 function think(dt) {
-  T.nudgeCool -= dt; T.petCool -= dt; T.starCool -= dt; T.playStarCool -= dt; T.actCool = (T.actCool || 0) - dt;
+  T.nudgeCool -= dt; T.petCool -= dt; T.starCool -= dt; T.playStarCool -= dt; T.actCool = (T.actCool || 0) - dt; T.oops = Math.max(0, (T.oops || 0) - dt);
+  if (T.knock) knockStep(dt);
   if (T.sliding) { // whoosh down the slide
     const sl = T.sliding;
     sl.t = Math.min(1, sl.t + dt / 0.8);
@@ -1061,6 +1066,9 @@ function think(dt) {
   if (T.petT > 0) { // shy: pull head in, then pop out happy
     T.petT -= dt;
     T.headExt = lerp(T.headExt, T.petT > 0.5 ? 0 : 1, dt * 8);
+  } else if (T.mis) { // up to no good
+    const m = misStep(dt);
+    if (m) ({ want, desiredA } = m);
   } else if (T.cropEat) { // munching a ripe crop: pays its harvest when finished
     const ce = T.cropEat, f = farm().fields[ce.k];
     ce.t += dt; T.lookAt = ce; T.headExt = 0.9 + Math.sin(ce.t * 14) * 0.15;
@@ -1073,7 +1081,7 @@ function think(dt) {
       T.gut.push(rand(15, 28)); job('eat'); save();
     }
   } else if (T.eat) {
-    T.eat.t += dt;
+    T.eat.t += dt * (eyedUp(T.eat.f) ? 0.35 : 1); // a slow mouthful while a thief creeps up, so there's still something to steal
     T.lookAt = T.eat.f;
     T.headExt = 0.9 + Math.sin(T.eat.t * 14) * 0.15;
     if (T.eat.t > lerp(1.5, 0.75, T.traits.appetite)) { // big appetites chomp faster
@@ -1103,7 +1111,7 @@ function think(dt) {
     if (Math.random() < dt * 4) { emit(mouth().x, mouth().y, 'ripple'); sfx('sip', T); }
     st.thirst = clamp(st.thirst + dt * 16, 0, 100);
     if (fromBowl) {
-      bowl.level = clamp(bowl.level - dt * 0.09 / BOWLS[up.bowl].cap, 0, 1);
+      bowl.level = clamp(bowl.level - dt * 0.09 * (reformed(T, 'tipper') ? 0.5 : 1) / BOWLS[up.bowl].cap, 0, 1);
       if (bowl.level <= 0) T.drinkT = 0;
     }
   } else if (T.rest) { // basking on the rock or hiding in the hut
@@ -1303,6 +1311,145 @@ function onLookout(t) { // 0 = on the ground, 1 = up on the plateau
   const o = objOf('lookout'); if (!o) return 0;
   const { rx, ry } = rockDims(o), q = loc(o, t), e = (q.x / (rx * 0.8)) ** 2 + ((q.y + ry * 0.12) / (ry * 0.72)) ** 2;
   return clamp((1 - e) * 4, 0, 1);
+}
+
+// ---------- mischief: some turtles have a bad habit or two; catching them in the act (a tap) teaches the opposite ----------
+// It only ever happens on screen, one turtle at a time, and is mostly for show: a friend gets grumpy or some water is spilt.
+const REFORM_STARS = 30, SNEAK_MIN = 2.6, SNEAK_MAX = 14, SNEAK_RANGE = 320;
+const okVictim = v => v !== T && own(v) && v.dying === undefined && !v.mis && !v.knock && !v.sliding && v.petT <= 0;
+const nearestTo = (list, t) => list.reduce((b, v) => (!b || dist(v, t) < dist(b, t) ? v : b), null);
+const VICES = { // liking: how much its personality leans that way; find: what it could do right now (null = nothing)
+  thief: { bad: '😈 Food thief', good: '🤝 Sharer', learned: 'shares food now', lesson: 'sharing', liking: tr => tr.appetite,
+    find: t => as(t, () => { const v = nearestTo(turtles.filter(v => okVictim(v) && v.eat && v.eat.f.slot === undefined && v.eat.f.bites > 1 && v.st.hunger >= 40 && dist(v, t) < SNEAK_RANGE), t); return v && { victim: v, food: v.eat.f }; }) },
+  bumper: { bad: '😈 Bumper', good: '💞 Gentle', learned: 'nuzzles friends now', lesson: 'being gentle', liking: tr => 0.65 * (1 - tr.friendly) + 0.35 * tr.speed,
+    find: t => as(t, () => { const v = nearestTo(turtles.filter(v => okVictim(v) && !v.rest && !v.eat && v.drinkT <= 0 && !v.cropEat && !v.userTarget && v.st.health >= SICK && dist(v, t) < SNEAK_RANGE), t); return v && { victim: v }; }) },
+  tipper: { bad: '😈 Bowl tipper', good: '🥣 Tidy drinker', learned: 'drinks without spilling now', lesson: 'being tidy', liking: tr => tr.playful,
+    find: t => (bowl.level > 0.4 && dist(bowl, t) < SNEAK_RANGE ? {} : null) },
+};
+function as(t, fn) { const s = T; use(t); const v = fn(); use(s); return v; } // run fn as turtle t
+const reformed = (t, k) => (t.vices?.[k] || 0) >= LESSONS;
+function vicesOf(t) { // at most two, from its personality (some turtles are angels), plus any it has already had lessons in
+  const born = VICE_KEYS.map(k => [VICES[k].liking(t.traits), k]).filter(x => x[0] > 0.6).sort((a, b) => b[0] - a[0]).slice(0, 2).map(x => x[1]);
+  return VICE_KEYS.filter(k => born.includes(k) || t.vices?.[k] > 0);
+}
+const carried = f => turtles.some(t => t.mis?.phase === 'dash' && t.mis.food === f);
+const eyedUp = f => turtles.some(t => t.mis?.phase === 'sneak' && t.mis.food === f);
+// a Sharer that isn't really hungry lets a hungrier friend nearby have the food
+const leftForFriend = f => reformed(T, 'thief') && st.hunger > 45 && turtles.some(o => o !== T && own(o) && !o.rest && o.st.hunger < Math.min(70, st.hunger) && dist(o, f) < 180);
+
+let misT = rand(40, 70), misPlan = null; // seconds until someone gets an idea; who and what, while they wait for a chance
+function mischiefTick(dt) {
+  if (TRAILER || turtles.some(t => t.mis) || (misT -= dt) > 0) return;
+  misT = 0.5; // look for a chance twice a second
+  if (arranging || painting || placing || wild.open || isIdle() || [...document.querySelectorAll('.sheet, #menu, #roster, #shop')].some(el => !el.hidden)) return;
+  if (!misPlan || !turtles.includes(misPlan.t) || (misPlan.wait -= 0.5) <= 0) {
+    const opts = turtles.filter(own).flatMap(t => vicesOf(t).map(k => ({ t, k, w: reformed(t, k) ? 0.08 : 1 - 0.5 * (t.vices[k] || 0) / LESSONS })));
+    if (!opts.some(o => o.w > 0.08) && Math.random() > 0.1) { misT = rand(60, 120); return; } // well-behaved yard: a rare slip
+    if (!opts.length) return;
+    let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
+    misPlan = { ...(opts.find(o => (r -= o.w) <= 0) || opts[0]), wait: 45 };
+  }
+  const { t, k } = misPlan, v = viewRect(), seen = p => inView(p, -20, v);
+  if (!own(t) || t.dying !== undefined || t.eat || t.cropEat || t.rest || t.sliding || t.userTarget || t.knock || t.drinkT > 0 || t.petT > 0 || !seen(t)
+    || t.st.hunger < 50 || t.st.thirst < 40 || t.st.energy < 35 || t.st.health < 50) return; // a turtle with real needs is never naughty
+  const x = VICES[k].find(t);
+  if (x && seen(x.victim || bowl)) startMischief(t, k, x);
+}
+function startMischief(t, kind, x) {
+  t.outing = null; t.rest = null; t.eat = null; t.drinkT = 0;
+  t.mis = { kind, phase: 'sneak', t: 0, ...x };
+  misT = rand(120, 240); misPlan = null;
+  sfx('giggle', t);
+  if ((loot.misSeen || 0) < 3) { loot.misSeen = (loot.misSeen || 0) + 1; say(`😈 ${t.name} is up to something… tap to catch them in the act!`, 4500); }
+  return true;
+}
+// One frame of naughtiness for T. Returns where to steer, or nothing when it's over.
+function misStep(dt) {
+  const m = T.mis, v = m.victim;
+  m.t += dt;
+  const stop = () => { T.mis = null; T.idleT = rand(1, 3); };
+  if (T.userTarget || wild.open || T.off || (v && (!turtles.includes(v) || !own(v) || v.dying !== undefined)) || (m.food && !foods.includes(m.food))) return stop(); // called away, or nobody can see it
+  const pace = k => k * (0.55 + 0.45 * S / 34);
+  if (m.phase === 'sneak') {
+    if (m.t > SNEAK_MAX || (m.food && v.eat?.f !== m.food) || (m.kind === 'bumper' && (v.rest || v.petT > 0 || v.sliding))) return stop();
+    const p = m.food || v || bowl;
+    let aim = p;
+    if (m.food && dist(T, v) < dist(T, p)) { // it's behind its victim: creep round the side instead of through
+      const a = Math.atan2(p.y - v.y, p.x - v.x), side = Math.sin(Math.atan2(T.y - v.y, T.x - v.x) - a) < 0 ? -1 : 1, off = side * (S + v.S) * 1.3;
+      aim = { x: p.x - Math.sin(a) * off, y: p.y + Math.cos(a) * off };
+    }
+    const d = dist(T, p), close = m.kind === 'tipper' ? bowl.r + S * 1.1 : m.kind === 'bumper' ? (S + v.S) * 1.05 + 14 : S * 1.6 + v.S * 0.8 + 8;
+    const glance = Math.sin(m.t * 3.1);
+    T.headExt = lerp(T.headExt, 0.55, dt * 4);
+    T.lookAt = glance > 0.75 ? toWorld(1, 3) : glance < -0.75 ? toWorld(1, -3) : p; // shifty eyes
+    if (d < close) {
+      if (m.t > SNEAK_MIN) misStrike(m);
+      return { want: 0, desiredA: Math.atan2(p.y - T.y, p.x - T.x) };
+    }
+    return { want: Math.sin(m.t * 2.6) < -0.8 ? 0 : pace(d < close + 60 ? 26 : 46), desiredA: Math.atan2(aim.y - T.y, aim.x - T.x) }; // tiptoe, freeze, tiptoe
+  }
+  if (m.phase === 'dash') { // making off with the food
+    const at = mouth(); m.food.x = at.x; m.food.y = at.y; keepInYard(m.food);
+    T.headExt = 1;
+    if (m.t > 2.4 || dist(T, m.to) < S) { T.mis = null; T.eat = { f: m.food, t: 0 }; m.food.eater = T; return; }
+    return { want: pace(78), desiredA: Math.atan2(m.to.y - T.y, m.to.x - T.x) };
+  }
+  if (m.phase === 'tip') { // rocking the bowl
+    T.headExt = 1 + Math.sin(m.t * 12) * 0.15; T.lookAt = bowl;
+    bowl.level = Math.max(Math.min(bowl.level, 0.15), bowl.level - dt * 0.1); // about a quarter in all, and never the last of it
+    if (Math.random() < dt * 14) emit(bowl.x + rand(-bowl.r, bowl.r), bowl.y + rand(-bowl.r, bowl.r) * 0.6, 'drop', 2);
+    if (m.t > 2.4) { sfx('splash', bowl); emit(bowl.x, bowl.y, 'drop', 14); m.phase = 'smug'; m.t = 0; }
+    return { want: 0, desiredA: T.a };
+  }
+  T.headExt = 1; // smug: admiring its work
+  if (m.t > 1.6) return stop();
+  return { want: 0, desiredA: T.a };
+}
+function misStrike(m) {
+  const v = m.victim;
+  m.t = 0;
+  if (m.kind === 'tipper') { m.phase = 'tip'; sfx('splash', bowl); return; }
+  v.st.happy = clamp(v.st.happy - 3, 0, 100);
+  emit(v.x, v.y - v.S, 'grr', 2); sfx('hiss', v);
+  if (m.kind === 'thief') {
+    v.eat = null; m.food.eater = T; m.phase = 'dash'; T.v = 60;
+    const a = Math.atan2(T.y - v.y, T.x - v.x);
+    m.to = [0, 0.7, -0.7, 1.3, -1.3].map(o => ({ x: clamp(T.x + Math.cos(a + o) * 200, 60, YW - 60), y: clamp(T.y + Math.sin(a + o) * 200, 60, YH - 60) }))
+      .reduce((b, q) => (dist(q, T) > dist(b, T) + 20 ? q : b)); // away from its victim, or along the fence if that's closer
+    return;
+  }
+  const a = Math.atan2(v.y - T.y, v.x - T.x); // bump!
+  T.v = 70; m.phase = 'smug'; v.outing = null;
+  v.knock = { t: 0.8, vx: Math.cos(a) * 190, vy: Math.sin(a) * 190, spin: (Math.random() < 0.5 ? -1 : 1) * 9 };
+  sfx('boing', v); buzz(15);
+}
+function knockStep(dt) { // T spins away from a bump
+  const k = T.knock, f = clamp(k.t / 0.8, 0, 1);
+  T.x = clamp(T.x + k.vx * f * dt, 35, YW - 35); T.y = clamp(T.y + k.vy * f * dt, 25, YH - 15); T.a += k.spin * f * dt; T.v = 0;
+  if ((k.t -= dt) <= 0) T.knock = null;
+}
+// the naughty turtle (or its bubble) under a tap, with room for small fingers
+const misAt = p => !visit && turtles.find(t => t.mis && (dist(p, t) < t.S * 1.5 + 14 / cam.z || dist(p, { x: t.x + t.S * 0.9 + 6, y: t.y - t.S * 1.5 - 8 }) < 20 + 8 / cam.z));
+function caught(t) {
+  const m = t.mis, k = m.kind, d = VICES[k], early = m.phase === 'sneak', from = m.victim || bowl;
+  t.mis = null; t.oops = 2.6; t.petT = 1.6; t.petCool = 2; t.v *= 0.1;
+  if (m.food?.eater === t) m.food.eater = null; // drops what it took
+  const a = Math.atan2(t.y - from.y, t.x - from.x) + rand(-0.4, 0.4); // then shuffles off
+  t.outing = { route: [{ x: clamp(t.x + Math.cos(a) * 140, 50, YW - 50), y: clamp(t.y + Math.sin(a) * 140, 50, YH - 50) }] };
+  sel = t; picked = true;
+  snd.play('oops'); buzz([10, 40, 10]);
+  if (reformed(t, k)) return say(`😳 Oops! Old habits, ${t.name}`, 2500);
+  const day = new Date().toDateString();
+  if (t.lessons?.day !== day) t.lessons = { day, n: 0 };
+  if (t.lessons.n >= LESSONS_A_DAY) return say(`😳 Caught you, ${t.name}! (That's enough lessons for today)`, 3000);
+  t.lessons.n++;
+  t.vices[k] = Math.min(LESSONS, (t.vices[k] || 0) + (early ? 1 : 0.5) * lerp(0.85, 1.2, t.traits.curious)); // best caught before it happens; curious turtles learn faster
+  emit(t.x, t.y - t.S, 'idea');
+  if (reformed(t, k)) {
+    emit(t.x, t.y - t.S, 'heart', 5); emit(t.x, t.y, 'sparkle', 10); earn(REFORM_STARS, t.x, t.y - t.S * 2); snd.play('fanfare');
+    say(`${d.good}! ${t.name} ${d.learned} 🎉`, 4500);
+  } else say(early ? `😳 Caught in the act! ${t.name} is learning about ${d.lesson} 💡` : `😳 Stopped it! ${t.name} learned a little about ${d.lesson} 💡`, 3000);
+  save();
 }
 
 // ---------- hidden moods: no bars, you read them off the turtle (and the ⋯ menu) ----------
@@ -2231,7 +2378,7 @@ function drawTurtle(time, c = ctx) {
   const open = T.eat ? Math.max(0, Math.sin(T.eat.t * 14)) : T.yawn > 0 ? Math.sin(Math.PI * T.yawn / 1.4) * 1.6 : 0;
   if (open > 0.1) { c.fillStyle = '#5a2a2a'; c.beginPath(); c.ellipse(S * 0.4 * hs, 0, S * 0.08 * hs * open + 1, S * 0.12 * hs, 0, 0, 7); c.fill(); }
   c.fillStyle = skinDark; c.beginPath(); c.arc(S * 0.4 * hs, -S * 0.05 * hs, 1.2, 0, 7); c.arc(S * 0.4 * hs, S * 0.05 * hs, 1.2, 0, 7); c.fill();
-  const happyEyes = T.petT > 0 && T.petT < 0.5;
+  const happyEyes = T.petT > 0 && T.petT < 0.5 && !(T.oops > 0);
   const er = S * 0.123 * L.eye;
   for (const sgn of [-1, 1]) {
     const ex = S * 0.14 * hs, ey = sgn * S * 0.21 * hs;
@@ -2278,7 +2425,8 @@ function drawTurtle(time, c = ctx) {
   }
   // need bubble
   const crave = st.hunger < 85 && craving(T);
-  const need = st.health < SICK ? '🤒' : st.hunger < 30 ? '🥬' : st.thirst < 30 ? '💧' : nearPoops(T) >= 3 ? '🧹' : st.warm < MOOD.cold ? '🥶' : st.energy < MOOD.tired ? '💤'
+  const antics = T.mis ? (T.mis.phase === 'smug' ? '😏' : '😈') : T.oops > 0 ? '😳' : null;
+  const need = antics ? antics : st.health < SICK ? '🤒' : st.hunger < 30 ? '🥬' : st.thirst < 30 ? '💧' : nearPoops(T) >= 3 ? '🧹' : st.warm < MOOD.cold ? '🥶' : st.energy < MOOD.tired ? '💤'
     : st.social < MOOD.lonely ? '🤗' : crave ? (crave === 'berry' ? '🍓' : '🥗') : st.happy < 25 ? '🎾' : T.mud > 0 && T.mud < 0.75 ? '🛁' : null;
   if (need && !T.wild && !T.eat && T.drinkT <= 0 && T.rest?.kind !== 'sleep') {
     const bx = T.x + S * 0.9 + 6, by = T.y - S * 1.5 - 8 + Math.sin(time * 3) * 3;
@@ -3804,6 +3952,7 @@ function resetYardRuntime() { // things that only make sense in the yard you wer
   endPaint();
   ball = null; balls = []; crabs = []; bugs = []; frogs = []; birds = []; ladybugs = []; flies = []; parts = [];
   placing = null; marker = null; camFollow = null; feederT = 0;
+  misT = rand(40, 70); misPlan = null; for (const t of turtles) t.mis = t.knock = null;
 }
 function switchYard(j) {
   if (j === yardIdx || !yards[j]) return;
@@ -4795,6 +4944,8 @@ function drawParts(dt) {
       drawEmoji(c, '💢', p.x + Math.sin(p.t * 20) * 2, p.y - 6, 18 + k * 6);
     } else if (p.kind === 'star') {
       drawText(c, textSprite(p.text, 'bold 15px system-ui', '#ffd84a', '#0009', 3), p.x, p.y - 5);
+    } else if (p.kind === 'idea') {
+      drawEmoji(c, '💡', p.x, p.y - 6, 18 + k * 6);
     } else if (p.kind === 'zzz') {
       drawEmoji(c, '💤', p.x + Math.sin(p.t * 3) * 4, p.y - 5, 12 + k * 6);
     } else if (p.kind === 'mud') { c.fillStyle = '#5b3d22'; c.beginPath(); c.arc(p.x, p.y, 2.5, 0, 7); c.fill();
@@ -4961,14 +5112,14 @@ cv.addEventListener('pointerdown', e => {
     const o = movables().filter(o => dist(p, o) < hitR(o) + 10 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
     if (o) { lastGrab = o; renderArrange(); gest = { kind: 'move', o, dx: o.x - p.x, dy: o.y - p.y, sx: e.clientX, sy: e.clientY, moved: false }; return; }
   }
-  const hit = mode === 'play' && balls.find(b => dist(p, b) < b.r + 22 / cam.z);
+  const hit = mode === 'play' && !misAt(p) && balls.find(b => dist(p, b) < b.r + 22 / cam.z);
   if (!visit && hit && !placing) {
     if (hit !== ball) { ball = hit; up.toy = hit.toy; renderToybar(); }
     drag = { hist: [{ x: p.x, y: p.y, t: performance.now() }] }; ball.held = true; ball.idle = 0; ball.vx = ball.vy = 0;
     gest = { kind: 'ball' };
     return;
   }
-  if (!visit && !placing && (tendAt(p) || hiveTap(p) || farmTap(p))) return;
+  if (!visit && !placing && !misAt(p) && (tendAt(p) || hiveTap(p) || farmTap(p))) return;
   gest = { kind: 'maybe', sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y }; // a tap, unless the finger moves (then it's a pan)
 });
 cv.addEventListener('pointermove', e => {
@@ -5140,6 +5291,8 @@ function tap(p) {
   }
   if (arranging) { lastGrab = null; renderArrange(); return; } // tap empty ground to let go
   const grab = Math.max(30, 22 / cam.z); // easy to tap even when zoomed out
+  const imp = misAt(p);
+  if (imp) return caught(imp); // whatever tool is in hand
   const magic = objs.find(o => o.kind === 'deco' && powerOfDeco(o.type) && dist(o, { x: p.x, y: p.y + 20 }) < Math.max(34, 26 / cam.z));
   if (magic) return usePower(powerOfDeco(magic.type)); // tap a set decoration to use its power
   const tr = loot.treasures.find(t => dist(t, p) < grab);
@@ -5181,6 +5334,7 @@ function deselect() {
   say('No turtle picked · tap one to pick it');
 }
 function pet(t) {
+  if (t.mis) return caught(t);
   select(t);
   if (wakeUp(t)) return;
   if (t.petCool > 0) { if (t.traits.friendly >= 0.35) emit(t.x, t.y - t.S, 'heart'); return; } // quick taps: just a heart, rewards wait for the cooldown
@@ -5285,6 +5439,10 @@ function openStats() {
   menu.querySelector('.traits').innerHTML = TRAITS.map(d => {
     const n = dots(sel.traits[d.k]);
     return `<div>${d.icon} ${d.label}</div><div class="dots">${'●'.repeat(n)}<span>${'●'.repeat(5 - n)}</span></div>`;
+  }).join('') + vicesOf(sel).map(k => { // bad habits, and how far along it is in growing out of them
+    const d = VICES[k], n = Math.floor((sel.vices[k] || 0) / LESSONS * 5);
+    return reformed(sel, k) ? `<div>${d.good}</div><div class="dots">★★★★★</div>`
+      : `<div>${d.bad} → ${d.good}</div><div class="dots">${'●'.repeat(n)}<span>${'●'.repeat(5 - n)}</span></div>`;
   }).join('');
   document.getElementById('m-release').disabled = turtles.length < 2;
   document.getElementById('m-move').hidden = yards.length < 2;
@@ -5548,7 +5706,7 @@ function separate() {
     if (d < m && d > 0.01) {
       const push = (m - d) / 2, nx = (b.x - a.x) / d, ny = (b.y - a.y) / d;
       a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
-      for (const t of [a, b]) if (!(t.bumpCool > performance.now())) { // a friendly bump
+      if (!a.mis && !b.mis) for (const t of [a, b]) if (!(t.bumpCool > performance.now())) { // a friendly bump
         t.bumpCool = performance.now() + 1500;
         if (t.st.social < 60) emit(t.x, t.y - t.S, 'heart');
         t.st.social = clamp(t.st.social + 8, 0, 100);
@@ -5804,6 +5962,8 @@ function cleanTurtle(p) { // only the saved fields, with sane values
   if (!Array.isArray(o.gut)) o.gut = [];
   if (typeof o.morph !== 'object' || !o.morph) o.morph = {};
   o.acc = cleanAcc(o.acc);
+  o.vices = cleanVices(o.vices);
+  if (o.lessons) o.lessons = { day: String(o.lessons.day || ''), n: clamp(+o.lessons.n || 0, 0, LESSONS_A_DAY) };
   return o;
 }
 function startVisit(y, yi) {
@@ -6566,7 +6726,7 @@ function frameBody(now) {
     if (!turtles.includes(sel)) sel = turtles[0];
     save();
   }
-  if (!visit) separate();
+  if (!visit) { separate(); mischiefTick(dt); }
   updateBall(dt);
   bowl.fill = Math.max(0, bowl.fill - dt);
   if (BOWLS[up.bowl].refill) bowl.level = Math.min(1, bowl.level + dt * BOWLS[up.bowl].refill * (1 - 0.7 * (up.algae || 0)) / 600); // fountain tops itself up (slower when algae-clogged)
@@ -6720,7 +6880,8 @@ else {
     hiddenAt = null; last = performance.now();
     if (away > 90) { graceT = GRACE_SECS; showAway(simulateAway(away)); dailyBonus(); save(); }
   });
-  window.turtle = { get turtles() { return turtles; }, get sel() { return sel; }, get ball() { return ball; }, get foods() { return foods; }, get poops() { return poops; }, bowl, grow: a => { use(sel); grow(a); }, simulateAway: secs => showAway(simulateAway(secs)), endGrace: () => { graceT = 0; }, addStars: n => { stars += n; }, cam, get up() { return up; }, get objs() { return objs; }, get crabs() { return crabs; }, get plots() { return plots; }, setHour: h => { hourOverride = h; }, get yards() { return yards; }, get yardIdx() { return yardIdx; }, switchYard: i => switchYard(i), hatchOdds: () => hatchOdds(), rollMorph: () => rollMorph() };
+  window.turtle = { get turtles() { return turtles; }, get sel() { return sel; }, get ball() { return ball; }, get foods() { return foods; }, get poops() { return poops; }, bowl, grow: a => { use(sel); grow(a); }, simulateAway: secs => showAway(simulateAway(secs)), endGrace: () => { graceT = 0; }, addStars: n => { stars += n; }, cam, get up() { return up; }, get objs() { return objs; }, get crabs() { return crabs; }, get plots() { return plots; }, setHour: h => { hourOverride = h; }, get yards() { return yards; }, get yardIdx() { return yardIdx; }, switchYard: i => switchYard(i), hatchOdds: () => hatchOdds(), rollMorph: () => rollMorph(),
+    mischief: (t, kind) => { const x = VICES[kind].find(t); return !!x && startMischief(t, kind, x); } }; // (for testing)
   if (TRAILER) import('./trailer.js').then(m => m.start({
     makeTurtle, packTurtle, use, resetFeet, sizeFor, pickTint, randomName, announceMorph, emit, say, snd, clampCam, resize, renderPills,
     MORPHS, YARDS, CROPS, ROCKS, STRUCTS, DECOS, TOYS, TILE, MAX_TURTLES,

@@ -96,6 +96,8 @@ const SFX = {
   sad: () => { [523, 494, 440, 392].forEach((f, i) => tone(f, 0.45, { vol: 0.09, at: i * 0.3 })); },
   sick: () => { tone(440, 0.25, { to: 330, vol: 0.08 }); tone(392, 0.3, { to: 294, vol: 0.07, at: 0.28 }); },
   croak: () => { const g = ac.createGain(); g.gain.value = 0.5; g.connect(fx); for (let i = 0; i < 2; i++) tone(r(110, 140), 0.16, { type: 'square', vol: 0.05, at: i * 0.2, to: 90, dest: g }); },
+  giggle: () => { [520, 620, 560, 660].forEach((f, i) => tone(f, 0.07, { to: f * 1.2, vol: 0.06, type: 'triangle', at: i * 0.1 })); }, // up to something
+  oops: () => { tone(520, 0.14, { to: 380, vol: 0.12, type: 'triangle' }); tone(400, 0.2, { to: 260, vol: 0.1, type: 'triangle', at: 0.14 }); }, // caught!
   click: () => { tone(1200, 0.03, { vol: 0.04 }); },
 };
 const GAP = { star: 0.09, munch: 0.12, squish: 0.12, sip: 0.25, plop: 0.15, boing: 0.08, chirp: 0.15, croak: 0.6, drop: 0.05 }; // min seconds between repeats
