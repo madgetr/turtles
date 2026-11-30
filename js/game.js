@@ -1051,6 +1051,7 @@ function actStar(n = 1) {
 }
 function think(dt) {
   T.nudgeCool -= dt; T.petCool -= dt; T.starCool -= dt; T.playStarCool -= dt; T.actCool = (T.actCool || 0) - dt; T.oops = Math.max(0, (T.oops || 0) - dt); T.huff = Math.max(0, (T.huff || 0) - dt); T.cross = Math.max(0, (T.cross || 0) - dt);
+  if (T.lifted) return liftStep(dt);
   if (T.knock) knockStep(dt);
   if (T.sliding) { // whoosh down the slide
     const sl = T.sliding;
@@ -1184,7 +1185,7 @@ function think(dt) {
   // keep out of the feeder and inside the yard; the bowl is low enough to walk straight over
   for (const [o, r] of solids(false)) {
     const d = dist(T, o), minD = r + S * 0.9;
-    if (d < minD && d > 0.01) { T.x = o.x + (T.x - o.x) / d * minD; T.y = o.y + (T.y - o.y) / d * minD; }
+    if (d < minD && d > 0.01) { const k = Math.min(minD, d + dropSoft(T)) / d; T.x = o.x + (T.x - o.x) * k; T.y = o.y + (T.y - o.y) * k; }
   }
   T.x = clamp(T.x, 35, YW - 35); T.y = clamp(T.y, 25, YH - 15);
 
@@ -1214,8 +1215,65 @@ function solids(withBowl = true) { // the ball still bounces off the bowl; turtl
   return s;
 }
 
+// ---------- picking a turtle up: press and hold it, carry it under your finger, let go to put it down ----------
+const HOLD_MS = 350; // a longer press than this picks it up (a shorter one is a tap)
+const dropSoft = t => (performance.now() - (t.droppedAt ?? -1e9) < 1000 ? 2.5 : 1e9); // just put down on top of something: slide off gently (px a frame) instead of jumping
+const turtleAt = p => turtles.filter(t => t.releasing === undefined && dist(p, t) < t.S * 1.2 + 8 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
+function holdTick() { // called every frame: has the finger been still on a turtle for long enough?
+  if (gest?.kind !== 'maybe' || !gest.hold || performance.now() - gest.t0 < HOLD_MS) return;
+  const t = gest.hold; gest.hold = null;
+  if (visit || !turtles.includes(t) || t.releasing !== undefined) return;
+  if (t.mis) caught(t); // a long press on a naughty turtle or a learner still counts as the tap
+  else if (t.trick?.tryout && !t.trick.praised && own(t)) praise(t, mode === 'food' ? 2 : 1);
+  else if (!wakeUp(t)) {
+    const cross = t.traits.friendly < 0.35;
+    say(`🤲 Holding ${t.name}. Let go to put it down`, 2200);
+    if (cross) emit(t.x, t.y - t.S, 'grr');
+    sfx(cross ? 'hiss' : 'chirp', t);
+  }
+  t.outing = t.rest = t.eat = t.cropEat = t.userTarget = t.sliding = t.knock = t.trick = null; t.drinkT = 0; t.v = 0;
+  sel = t; picked = true; camFollow = null; buzz(25);
+  const { x: sx, y: sy } = [...ptrs.values()][0], p = s2w(sx, sy);
+  t.lifted = { t: 0, z: 0, dx: t.x - p.x, dy: t.y - p.y, sx0: sx, sy0: sy, moved: false };
+  gest = { kind: 'carry', t, sx, sy };
+}
+function liftStep(dt) { // T is in your hand (or on its way back to the ground)
+  const c = T.lifted;
+  c.t += dt; T.v = 0; T.swim = false; T.lookAt = null; T.tailT += dt * 8;
+  T.blinkT -= dt; if (T.blinkT <= 0) { T.blink = 0.15; T.blinkT = rand(2, 5); }
+  T.blink = Math.max(0, T.blink - dt);
+  T.petT = Math.max(0, T.petT - dt); T.headExt = lerp(T.headExt, T.petT > 0.5 ? 0 : 1, dt * 6);
+  if (gest?.kind !== 'carry' || gest.t !== T) { // let go
+    c.z -= dt / 0.18;
+    if (c.z > 0) return;
+    T.lifted = null; T.droppedAt = performance.now(); T.idleT = rand(1, 2);
+    if (!inPond(T)) { emit(T.x, T.y, 'crumb', 5); sfx('drop', T); } // (water makes its own splash)
+    return;
+  }
+  c.z = Math.min(1, c.z + dt / 0.15);
+  if (Math.hypot(gest.sx - c.sx0, gest.sy - c.sy0) > 20) c.moved = true;
+  if (c.moved) { // carried to the edge of the screen: the view moves along
+    const m = 45, push = (v, lo, hi) => clamp((v - hi + m) / m, 0, 1) - clamp((lo + m - v) / m, 0, 1);
+    cam.x += push(gest.sx, 0, W) * dt * 420 / cam.z; cam.y += push(gest.sy, TOP, H - BOTTOM) * dt * 420 / cam.z;
+    clampCam();
+  }
+  const p = s2w(gest.sx, gest.sy), x = clamp(p.x + c.dx, 35, YW - 35), y = clamp(p.y + c.dy, 25, YH - 15);
+  T.head.x += x - T.x; T.head.y += y - T.y; // the head comes along instead of trailing behind
+  T.x = x; T.y = y;
+}
+const liftPose = ({ t, z }) => ({ ...NO_POSE, z: ease(clamp(z, 0, 1)) * 0.9, a: Math.sin(t * 5) * 0.07 * z });
+function swimFeet() { // nothing underfoot: the legs paddle in the air, diagonal pairs in turn
+  const { t, z } = T.lifted, wide = 1 + 0.25 * T.chub;
+  T.feet.forEach((f, i) => {
+    const l = LEGS[i], ph = t * 9 + l.g * Math.PI;
+    const p = toWorld(l.rx + Math.sin(ph) * 0.42 * z, l.ry * wide * (1 + Math.cos(ph) * 0.14 * z));
+    f.x = f.fx = f.tx = p.x; f.y = f.fy = f.ty = p.y; f.t = 1;
+  });
+}
+
 // ---------- procedural legs: foot planting with diagonal gait ----------
 function updateFeet(dt) {
+  if (T.lifted) return swimFeet();
   const stepDur = clamp(0.32 - T.v * 0.003, 0.18, 0.32);
   const lead = 0.28;
   const fwd = { x: Math.cos(T.a) * T.v * lead, y: Math.sin(T.a) * T.v * lead };
@@ -1269,6 +1327,7 @@ function stepBall(dt) {
   if (ball.y > YH - ball.r) { ball.y = YH - ball.r; ball.vy = -Math.abs(ball.vy) * bounce; }
   // bump off the shells
   for (const t of turtles) {
+    if (t.lifted) continue;
     const d = dist(ball, t), m = t.S * 0.95 + ball.r;
     if (d < m && d > 0) {
       const nx = (ball.x - t.x) / d, ny = (ball.y - t.y) / d;
@@ -1329,7 +1388,7 @@ const TIP_SECS = 3.6, PUDDLE_R = 78, PUDDLE_DRY = 15 * 60; // a muddy puddle is 
 const puddleR = q => PUDDLE_R * Math.sqrt(clamp(+q.puddle || 0, 0, 1));
 const MIS_FIRST = [15, 25], MIS_EVERY = [45, 100], MIS_RETRY = 8, MIS_IDLE = 20 * 60e3; // seconds between mischief; none once nobody has touched the game for MIS_IDLE ms
 const tucked = t => t.rest && (t.rest.kind === 'sleep' || t.rest.kind === 'hide'); // asleep, or out of sight
-const okVictim = v => v !== T && own(v) && v.dying === undefined && !v.mis && !v.trick && !v.knock && !v.sliding && v.petT <= 0;
+const okVictim = v => v !== T && own(v) && v.dying === undefined && !v.mis && !v.trick && !v.knock && !v.sliding && !v.lifted && v.petT <= 0;
 const nearestTo = (list, t) => list.reduce((b, v) => (!b || dist(v, t) < dist(b, t) ? v : b), null);
 const VICES = { // liking: how much its personality leans that way; find: what it could do right now (null = nothing)
   thief: { bad: '😈 Food thief', good: '🤝 Sharer', learned: 'shares food now', lesson: 'sharing', about: 'Snatches food from friends who are eating',
@@ -1361,7 +1420,7 @@ let misLast = '', misHold = 0, misT = rand(...MIS_FIRST); // seconds until someo
 // Why t can't be naughty right now (null = it can). One in real trouble never is, and eating because you're hungry isn't stealing (see thief).
 function misBusy(t) {
   return !own(t) || t.dying !== undefined ? 'not yours' : tucked(t) ? 'asleep or hiding' : t.eat || t.cropEat ? 'eating' : t.drinkT > 0 ? 'drinking' : t.userTarget ? 'coming when called'
-    : t.sliding || t.knock || t.petT > 0 || t.trick ? 'busy' : !inView(t, -10, viewRect()) ? 'off screen' : t.st.health < SICK ? 'sick' : t.st.hunger < 8 ? 'starving' : t.st.thirst < 8 ? 'parched' : t.st.energy < 8 ? 'exhausted' : null;
+    : t.sliding || t.knock || t.lifted || t.petT > 0 || t.trick ? 'busy' : !inView(t, -10, viewRect()) ? 'off screen' : t.st.health < SICK ? 'sick' : t.st.hunger < 8 ? 'starving' : t.st.thirst < 8 ? 'parched' : t.st.energy < 8 ? 'exhausted' : null;
 }
 function misChances() { // everything anyone could get up to this moment
   const v = viewRect();
@@ -1401,7 +1460,7 @@ function misStep(dt) {
   if (T.userTarget || wild.open || T.off || (v && (!turtles.includes(v) || !own(v) || v.dying !== undefined)) || (m.food && !foods.includes(m.food))) return stop(); // called away, or nobody can see it
   const pace = k => k * (0.55 + 0.45 * S / 34);
   if (m.phase === 'sneak') {
-    if (m.t > SNEAK_MAX || (m.food && m.food.eater?.eat?.f === m.food && m.food.eater !== v) || (m.kind === 'bumper' && (tucked(v) || v.petT > 0 || v.sliding))) return stop();
+    if (m.t > SNEAK_MAX || v?.lifted || (m.food && m.food.eater?.eat?.f === m.food && m.food.eater !== v) || (m.kind === 'bumper' && (tucked(v) || v.petT > 0 || v.sliding))) return stop();
     const p = m.food || v || bowl;
     let aim = p;
     if (m.food && dist(T, v) < dist(T, p)) { // it's behind its victim: creep round the side instead of through
@@ -1556,12 +1615,12 @@ function trickFx(t, from, to) { // sounds and sparkles as its clock goes from ->
   if (q === 1 && at(0.94)) emit(t.x, t.y - t.S * 0.5, 'sparkle', 8);
 }
 function startTrick(t, k, tryout = false, joining = false) {
-  if (t.trick) return false;
+  if (t.trick || t.lifted) return false;
   t.outing = null; t.rest = null; t.eat = null; t.cropEat = null; t.drinkT = 0; t.userTarget = null;
   t.trick = { k, q: trickQ(t, k), t: joining ? -rand(0.1, 0.5) : 0, tryout };
   t.st.energy = clamp(t.st.energy - 1.5, 0, 100);
   if (k === 'dance' && t.trick.q === 1 && !joining) { // everyone nearby who knows how joins in
-    const party = turtles.filter(o => o !== t && o.releasing === undefined && trickQ(o, 'dance') === 1 && dist(o, t) < 280 && !o.trick && !o.mis && !o.knock && !o.sliding && !tucked(o) && !o.eat && o.drinkT <= 0 && !o.userTarget && o.petT <= 0);
+    const party = turtles.filter(o => o !== t && o.releasing === undefined && trickQ(o, 'dance') === 1 && dist(o, t) < 280 && !o.trick && !o.mis && !o.knock && !o.sliding && !o.lifted && !tucked(o) && !o.eat && o.drinkT <= 0 && !o.userTarget && o.petT <= 0);
     party.forEach(o => startTrick(o, 'dance', false, true));
     if (party.length) { for (const o of [t, ...party]) { o.st.happy = clamp(o.st.happy + 5, 0, 100); o.st.social = clamp(o.st.social + 8, 0, 100); } say('🎉 Dance party!', 2500); }
   }
@@ -1594,7 +1653,7 @@ function trickTick(dt) { // now and then someone has a go by itself
 }
 const tryTrick = (t, k) => startTrick(t, k, true); // no hint on screen: that praise (or a treat) teaches is for the player to find out
 function askTrick(t, k) { // the Tricks buttons
-  if (!own(t) || t.dying !== undefined || t.trick || t.sliding || t.knock || t.petT > 0) return;
+  if (!own(t) || t.dying !== undefined || t.trick || t.lifted || t.sliding || t.knock || t.petT > 0) return;
   if (t.mis) return say(`😈 ${t.name} is busy being naughty!`);
   if (resting(t.trickedAt)) return refuse(t);
   if (wakeUp(t)) return;
@@ -1688,7 +1747,7 @@ function updateStats(dt) {
   const caveIn = inCave(T), bedIn = onBed(T), shade = inShade(T) && dk < 0.3, rockR = T.rest?.kind === 'bask' && ROCKS[T.rest.on];
   const heated = near('heatrock', T, ROCKS.heatrock.rx * sizeK('heatrock') + 30) || byFire(T), misty = near('fog', T, FOG_R);
   st.energy = clamp(st.energy + dt * (asleep ? (hutIn || caveIn ? 1 : bedIn ? 1.1 : 0.6) * (warm ? 0.5 : 1) : rockR?.nap ? 0.5 : T.rest?.kind === 'bask' ? 0.1 : -0.03 * lerp(0.8, 1.25, T.traits.playful) * (shade ? 0.5 : 1)), 0, 100);
-  if (st.energy <= 2 && !asleep && !T.eat && T.drinkT <= 0 && !T.userTarget && !T.sliding) { T.rest = { kind: 'sleep', t: 30 }; T.outing = null; } // dozes off right where it is
+  if (st.energy <= 2 && !asleep && !T.eat && T.drinkT <= 0 && !T.userTarget && !T.sliding && !T.lifted) { T.rest = { kind: 'sleep', t: 30 }; T.outing = null; } // dozes off right where it is
   // warmth: nights are chilly away from the lamp, the hut or a sleeping buddy
   const cold = dk > 0.5 && !warm && !heated && !hutIn && !cuddle && !caveIn && !(asleep && bedIn);
   st.warm = clamp(st.warm + dt * (warm || heated ? 0.8 : hutIn || cuddle ? 0.3 : cold ? -(T.swim ? 0.12 : 0.05) * dk : caveIn || bedIn ? 0 : T.rest?.kind === 'bask' ? 0.5 + (rockR?.sun || 0) * 0.5 : 0.15), 0, 100);
@@ -1746,6 +1805,7 @@ addEventListener('pointerdown', touched, true);
 addEventListener('keydown', touched, true);
 function die(t) {
   undress(t);
+  t.lifted = null;
   t.dying = true; t.releasing = 2.5; t.v = 0; // reuses the release fade-out
   emit(t.x, t.y - t.S, 'sparkle', 10);
   say(`💔 ${t.name} didn't make it…`); buzz([100, 100, 200]); snd.play('sad');
@@ -2490,12 +2550,12 @@ function drawTurtle(time, c = ctx) {
   const g = G(), L = look(g), wide = 1 + 0.25 * T.chub, M = T.morph || {};
   const shiver = st.warm < MOOD.cold && !T.rest ? Math.sin(time * 55) * Math.max(0.6, S * 0.03) : 0; // cold: little shivers
   c.save(); c.translate(shiver, 0);
-  if (T === sel && picked) { // selection ring
+  if (T === sel && picked && !T.lifted) { // selection ring
     c.strokeStyle = '#ffffffb0'; c.lineWidth = 2.5; c.setLineDash([6, 5]); c.lineDashOffset = -time * 12;
     c.beginPath(); c.ellipse(T.x, T.y, S * 1.55, S * 1.45, T.a, 0, 7); c.stroke(); c.setLineDash([]);
   }
   // shadow
-  const pose = T.trick ? trickPose(T) : NO_POSE;
+  const pose = T.lifted ? liftPose(T.lifted) : T.trick ? trickPose(T) : NO_POSE;
   c.fillStyle = '#00000030';
   c.beginPath(); c.ellipse(T.x + pose.x + S * (0.15 + 0.4 * pose.z), T.y + S * (0.2 + 0.5 * pose.z), S * 1.15 * (1 - 0.2 * pose.z), S * wide * (1 - 0.2 * pose.z), T.a + pose.a, 0, 7); c.fill();
   if (pose !== NO_POSE) { // doing a trick: the whole drawing turns, slides and lifts
@@ -5360,7 +5420,8 @@ cv.addEventListener('pointerdown', e => {
     return;
   }
   if (!visit && !placing && !misAt(p) && !pupilAt(p) && (tendAt(p) || hiveTap(p) || farmTap(p))) return;
-  gest = { kind: 'maybe', sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y }; // a tap, unless the finger moves (then it's a pan)
+  const hold = !visit && !placing && !arranging && e.button === 0 ? misAt(p) || pupilAt(p) || turtleAt(p) : null;
+  gest = { kind: 'maybe', sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, hold, t0: performance.now() }; // a tap, unless the finger moves (then it's a pan) or stays on a turtle (then it's picked up)
 });
 cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
@@ -5387,6 +5448,8 @@ cv.addEventListener('pointermove', e => {
     cam.z = clamp(gest.z0 * Math.hypot(a.x - b.x, a.y - b.y) / gest.d0, zMin(), zMax());
     cam.x = gest.w0.x - (mid.x - vcx()) / cam.z; cam.y = gest.w0.y - (mid.y - vcy()) / cam.z;
     clampCam();
+  } else if (gest.kind === 'carry') {
+    gest.sx = e.clientX; gest.sy = e.clientY;
   } else if (gest.kind === 'yardswipe') {
     swipeShow(e.clientX - gest.sx);
   } else if (gest.kind === 'maybe' || gest.kind === 'pan') {
@@ -5422,6 +5485,7 @@ function pointerEnd(e) {
 }
 cv.addEventListener('pointerup', pointerEnd);
 cv.addEventListener('pointercancel', pointerEnd);
+cv.addEventListener('contextmenu', e => { if (gest?.hold || gest?.kind === 'carry') e.preventDefault(); }); // a long press is ours
 cv.addEventListener('wheel', e => { // desktop zoom
   e.preventDefault();
   const w0 = s2w(e.clientX, e.clientY);
@@ -5543,7 +5607,7 @@ function tap(p) {
   const pc = loot.parcels.find(q => q.x !== undefined && dist(q, p) < grab + 6);
   if (pc) return openParcel(pc);
   if (p.x < 0 || p.y < 0 || p.x > YW || p.y > YH) { if (picked) deselect(); return; }
-  const hitT = turtles.filter(t => t.releasing === undefined && dist(p, t) < t.S * 1.2 + 8 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
+  const hitT = turtleAt(p);
   if (hitT && mode === 'clean' && needsWash(hitT)) { select(hitT); return wash(hitT); }
   if (hitT && mode !== 'clean') return pet(hitT); // Clean bathes a dirty turtle, else scoops the mess under the tap, else just picks the turtle (below)
   if (mode === 'walk' && !isPicked()) say('Tap a turtle to pick it, then tap to call it');
@@ -5946,8 +6010,9 @@ shopList.addEventListener('click', e => {
 function separate() {
   for (let i = 0; i < turtles.length; i++) for (let j = i + 1; j < turtles.length; j++) {
     const a = turtles[i], b = turtles[j], d = dist(a, b), m = (a.S + b.S) * 0.95;
+    if (a.lifted || b.lifted) continue;
     if (d < m && d > 0.01) {
-      const push = (m - d) / 2, nx = (b.x - a.x) / d, ny = (b.y - a.y) / d;
+      const push = Math.min((m - d) / 2, dropSoft(a), dropSoft(b)), nx = (b.x - a.x) / d, ny = (b.y - a.y) / d;
       a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
       if (!a.mis && !b.mis) for (const t of [a, b]) if (!(t.bumpCool > performance.now())) { // a friendly bump
         t.bumpCool = performance.now() + 1500;
@@ -6129,7 +6194,7 @@ function endHosting() {
 const r2 = v => Math.round((v || 0) * 100) / 100;
 const poseOf = t => [Math.round(t.x), Math.round(t.y), r2(t.a), Math.round(t.v), r2(t.headExt), t.rest?.kind || 0, t.eat ? r2(t.eat.t) : -1,
   r2(t.yawn), r2(t.petT), r2(t.drinkT), t.swim ? 1 : 0, r2(t.mud), t.lookAt ? Math.round(t.lookAt.x) : null, t.lookAt ? Math.round(t.lookAt.y) : null,
-  t.trick ? t.trick.k : 0, t.trick ? r2(t.trick.t) : 0, t.trick ? t.trick.q : 0];
+  t.trick ? t.trick.k : 0, t.trick ? r2(t.trick.t) : 0, t.trick ? t.trick.q : 0, t.lifted ? r2(t.lifted.z) : 0];
 let hostSnapNow = false, hostSnapT = 0, hostPoseT = 0, hostSending = false, hostYard = -1, hostCount = -1;
 function hostTick(now) { // called every frame: the yard every few seconds (and when it changes), turtle moves 4 times a second
   if (!net.guests.size || !net.up || visit) return;
@@ -6182,7 +6247,7 @@ function onRelay(from, d) {
   }
   if (d.k === 'trick' && net.guests.has(from) && TRICK_KEYS.includes(d.n)) { // the visitor asks their turtle for a trick
     const t = turtles.find(o => o.guest === from);
-    if (!t || visit || t.trick || t.mis || t.sliding || t.knock || t.petT > 0 || !(t.tricks[d.n] > 0)) return;
+    if (!t || visit || t.trick || t.lifted || t.mis || t.sliding || t.knock || t.petT > 0 || !(t.tricks[d.n] > 0)) return;
     if (d.no || performance.now() - (t.hostTrick ?? -1e9) < (TRICK_REST - 5) * 1000) return refuse(t);
     if (t.rest?.kind === 'sleep') wakeUp(t);
     startTrick(t, d.n); t.hostTrick = performance.now(); hostPoseT = 0; // show the visitor straight away
@@ -6275,6 +6340,7 @@ function visitStep(t, dt) { // glide toward where the host's game says the turtl
   if (p[6] >= 0) { if (!t.eat || t.netEat !== p[6]) { t.eat = { t: +p[6] }; t.netEat = p[6]; } else t.eat.t += dt; } else t.eat = null;
   t.yawn = +p[7] || 0; t.petT = +p[8] || 0; t.drinkT = +p[9] || 0; t.swim = !!p[10]; t.mud = +p[11] || 0;
   t.lookAt = p[12] == null ? null : { x: +p[12], y: +p[13] };
+  if (+p[17] > 0) { t.lifted ??= { t: 0, z: 0 }; t.lifted.t += dt; t.lifted.z = lerp(t.lifted.z, Math.min(1, +p[17]), k); } else t.lifted = null; // in its owner's hand
   if (t.trick) { const from = t.trick.t; t.trick.t += dt; trickFx(t, from, t.trick.t); } // play it here, and keep in step with the host
   if (p !== t.netTrick) {
     t.netTrick = p;
@@ -6969,6 +7035,7 @@ function frameBody(now) {
   const time = now / 1000;
   graceT -= dt; waterStarCool -= dt;
   followCam(dt);
+  holdTick();
   const v = viewRect();
   for (const t of turtles) {
     use(t);
@@ -7050,8 +7117,20 @@ function frameBody(now) {
   if (!visit) drawLoot(time, v); // your finds aren't in your friend's yard
   if (inView(bowl, bowl.r + 10, v)) drawBowl(time); // low to the ground: turtles always walk over it
   drawMarker(time);
+  const drawOne = o => {
+    use(o);
+    const lift = slide ? slideLift(o, slide) : 0, up2 = onLookout(o);
+    if (lift) S = o.S * (1 + 0.28 * lift); // higher up the slide = closer to the camera
+    else if (up2) S = o.S * (1 + 0.18 * up2); // up on the lookout rock
+    if (o.swim) { ctx.fillStyle = 'rgba(20,60,100,0.28)'; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.S * 1.5, o.S * 1.3, o.a, 0, 7); ctx.fill(); }
+    ctx.globalAlpha = clamp(o.releasing ?? 1, 0, 1) * (o.swim ? 0.88 : 1);
+    drawTurtle(time);
+    ctx.globalAlpha = 1;
+    if ((o.st.clean ?? 100) < 35) drawStink(o, time);
+    if (o.swim) { ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.S * 1.25, o.S * 1.05, o.a, 0, 7); ctx.stroke(); }
+  };
   // turtles, crabs, toy, bowl, feeder, mirror and tall decorations back-to-front so overlaps look right
-  const order = [...turtles.filter(t => !t.off), ...(feeder ? [feeder] : []), ...balls, ...(mirror ? [mirror] : []),
+  const order = [...turtles.filter(t => !t.off && !t.lifted), ...(feeder ? [feeder] : []), ...balls, ...(mirror ? [mirror] : []),
     ...crabs.filter(c => inView(c, 20, v)), ...objs.filter(o => (WILD[o.kind] || (o.kind === 'deco' && DECOS[o.type].tall)) && inView(o, o.kind === 'deco' && DECOS[o.type].furn ? 110 : 60, v))].sort((a, b) => a.y - b.y);
   for (const o of order) {
     if (balls.includes(o)) withBall(o, drawBall);
@@ -7061,18 +7140,7 @@ function frameBody(now) {
     else if (o.kind === 'birdfeeder') spun(o, () => drawBirdFeeder(o));
     else if (o.kind === 'bughotel') spun(o, () => drawBugHotel(o));
     else if (o.kind === 'deco') spun(o, () => drawDeco(o, time, dk));
-    else {
-      use(o);
-      const lift = slide ? slideLift(o, slide) : 0, up2 = onLookout(o);
-      if (lift) S = o.S * (1 + 0.28 * lift); // higher up the slide = closer to the camera
-      else if (up2) S = o.S * (1 + 0.18 * up2); // up on the lookout rock
-      if (o.swim) { ctx.fillStyle = 'rgba(20,60,100,0.28)'; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.S * 1.5, o.S * 1.3, o.a, 0, 7); ctx.fill(); }
-      ctx.globalAlpha = clamp(o.releasing ?? 1, 0, 1) * (o.swim ? 0.88 : 1);
-      drawTurtle(time);
-      ctx.globalAlpha = 1;
-      if ((o.st.clean ?? 100) < 35) drawStink(o, time);
-      if (o.swim) { ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.S * 1.25, o.S * 1.05, o.a, 0, 7); ctx.stroke(); }
-    }
+    else drawOne(o);
   }
   // tunnels, roofs and the lamp cover what's under them
   if (log) { const a = roofFade(log, dt); if (inView(log, LOG.len, v)) spun(log, () => drawLog(log, 'roof', a)); }
@@ -7082,6 +7150,7 @@ function frameBody(now) {
   for (const o of trs) if (inView(o, treeLook(o).R + 40, v)) drawTree(o, time);
   drawAirLife(v);
   if (lamp && inView(lamp, 40, v)) drawLamp(lamp, time);
+  for (const t of turtles) if (t.lifted && !t.off) drawOne(t); // in your hand: above everything
   drawNight(dk);
   drawFlies(dk);
   worldTransform();
