@@ -1,6 +1,6 @@
 // Pet Turtle: top-down, procedurally animated turtle you can call, feed, water, clean up after and play with.
 import * as snd from './sound.js';
-import { SEASONS, SEASONAL_ACCS, activeSeasons, drawSeasonal } from './seasonal.js';
+import { SEASONS, SEASONAL_ACCS, WEDDING_ACCS, activeSeasons, drawSeasonal } from './seasonal.js';
 // play a sound for something happening at world point p (skipped when it's off screen)
 // ?lab = turtle builder debug page (js/lab.js): the game never starts and never saves
 const LAB = new URLSearchParams(location.search).has('lab');
@@ -1646,6 +1646,7 @@ const ACCS = {
   sack: { slot: 'back', icon: '🎁', name: 'Santa sack', cost: 100, season: 'xmas' },
   elfshoes: { slot: 'feet', icon: '🧝', name: 'Elf shoes', cost: 60, season: 'xmas' },
   santaboots: { slot: 'feet', icon: '🎅', name: 'Santa boots', cost: 70, season: 'xmas' },
+  ...WEDDING_ACCS,
   ...SEASONAL_ACCS,
 };
 // The simple everyday clothes also come in other colours, each its own item (cap_red). Colours are [main, shade, edge].
@@ -1773,7 +1774,7 @@ function drawNeckAcc(c, kind, base, hx, hy, ang, nw, time) {
   const { pal, tone } = ACCS[kind] || {}; kind = accStyle(kind);
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
   const place = f => { const [x, y] = at(f); c.translate(x, y); c.rotate(ang); };
-  if (SEASONAL_ACCS[kind]) {
+  if (SEASONAL_ACCS[kind] || WEDDING_ACCS[kind]) {
     place(0.55); drawSeasonal(c, kind, nw, nw, time);
   } else if (kind === 'bowtie') {
     place(0.62); const w = nw * 0.95, h = nw * 0.42;
@@ -5239,7 +5240,7 @@ function openDress(t, slot = dressSlot) {
         return `<div class="item ${on ? 'on' : ''} ${on || spare ? '' : 'locked'}" ${a.season && !on ? `style="background:${SEASONS[a.season].tint}"` : ''}>`
           + `<button class="wear" data-k="${k}" ${on || spare ? '' : 'disabled'}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${status}</small></button>`
           + swatches(k)
-          + (forSale(a) ? `<button class="buy" data-k="${k}" aria-label="Buy ${a.name}" ${stars < a.cost ? 'disabled' : ''}>Buy ⭐ ${a.cost}</button>` : '') + '</div>';
+          + (forSale(a) ? `<button class="buy" data-k="${k}" aria-label="Buy ${a.name}" ${stars < a.cost ? 'disabled' : ''}>Buy ⭐ ${a.cost.toLocaleString()}</button>` : '') + '</div>';
       }).join('');
   dressEl.hidden = false;
 }

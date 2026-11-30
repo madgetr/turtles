@@ -1,5 +1,6 @@
 // Seasonal clothes: when each holiday's things are on sale, what they cost, and how the ones outside Christmas are
 // drawn (Christmas is drawn in game.js with the everyday clothes). Once bought, they're kept and can be worn all year.
+// The wedding outfits are here too: on sale all year, for a fortune.
 
 // ---------- when ----------
 export function easterSunday(y) { // Gregorian computus
@@ -71,6 +72,18 @@ export const SEASONAL_ACCS = {
   acorns: { slot: 'neck', icon: '🌰', name: 'Acorn necklace', cost: 45, season: 'harvest' },
   turkeytail: { slot: 'back', icon: '🦃', name: 'Turkey tail', cost: 90, season: 'harvest' },
   plaidsocks: { slot: 'feet', icon: '🧦', name: 'Plaid socks', cost: 50, season: 'harvest' },
+};
+// Bride and groom: 10,000 stars an outfit
+export const WEDDING_ACCS = {
+  brideveil: { slot: 'hat', icon: '👰', name: 'Bridal veil & tiara', cost: 2000 },
+  bridediamonds: { slot: 'neck', icon: '💎', name: 'Bridal diamonds', cost: 2000 },
+  bridegown: { slot: 'back', icon: '👗', name: 'Wedding gown', cost: 5000 },
+  brideshoes: { slot: 'feet', icon: '👠', name: 'Glass slippers', cost: 1000 },
+
+  groomhat: { slot: 'hat', icon: '🎩', name: 'Groom’s silk top hat', cost: 2000 },
+  groomtie: { slot: 'neck', icon: '🤵', name: 'Groom’s collar & bow tie', cost: 2000 },
+  groomcoat: { slot: 'back', icon: '🤵', name: 'Wedding tailcoat', cost: 5000 },
+  groomshoes: { slot: 'feet', icon: '👞', name: 'Patent shoes & spats', cost: 1000 },
 };
 
 // ---------- how ----------
@@ -319,7 +332,87 @@ const SHOES = {
   monsterfeet(p) { p.ring(12, 1.0, (x, y) => p.o(0.1 + x, y, 0.24, 0.24, '#7a4ab0', '#4a2478', 0.1)); p.o(0.1, 0, 1.02, 0.98, '#8f5cc8'); for (const y of [-0.62, 0, 0.62]) { const x = 1.02 - Math.abs(y) * 0.35; p.o(x, y, 0.34, 0.3, '#a878e0', '#4a2478', 0.1); p.poly([[x + 0.18, y - 0.17], [x + 0.72, y], [x + 0.18, y + 0.17]], '#fff6d8', '#a8986a', 0.08); } p.o(0, -0.3, 0.18, 0.14, '#8be06a'); p.o(-0.25, 0.3, 0.14, 0.12, '#8be06a'); },
   plaidsocks(p) { const c = p.c; p.o(0.12, 0, 1.14, 1.02, '#b8382c', '#6e1c14', 0.14); c.save(); c.beginPath(); c.ellipse(0.12, 0, 1.06, 0.94, 0, 0, 7); c.clip(); p.path(() => { for (const k of [-0.55, 0.15, 0.85]) { c.moveTo(k, -1.1); c.lineTo(k, 1.1); } for (const k of [-0.5, 0.5]) { c.moveTo(-1, k); c.lineTo(1.4, k); } }, null, '#2c4a2ab0', 0.3); p.path(() => { for (const k of [-0.2, 0.5]) { c.moveTo(k, -1.1); c.lineTo(k, 1.1); } c.moveTo(-1, 0); c.lineTo(1.4, 0); }, null, '#f4d88a', 0.09); c.restore(); p.path(() => c.arc(0.1, 0, 0.95, Math.PI * 0.72, Math.PI * 1.28), null, '#f4e6c4', 0.32); },
 };
-const DRAW = { ...HATS, ...FACES, ...NECKS, ...BACKS, ...SHOES };
+const rose = (p, x, y, r, col, edge) => { p.ring(5, r * 0.55, (a, b) => p.o(x + a, y + b, r * 0.55, r * 0.55, col, edge, r * 0.1)); p.o(x, y, r * 0.55, r * 0.55, col, edge, r * 0.12); p.o(x, y, r * 0.22, r * 0.22, edge); };
+const gleam = (p, x, y, r, k) => p.star(x, y, r * Math.max(0, Math.sin(k)), '#fff', null, 0, 0, 4, 0.22);
+const WEDDING = {
+  brideveil(p, t) {
+    const sw = Math.sin(t * 1.8) * 0.04;
+    for (const [len, wd, fill] of [[1.25, 0.5, '#ffffff66'], [0.85, 0.4, '#ffffff88']]) { // two layers of tulle down the neck and over the shell
+      p.path(c => {
+        c.moveTo(0.02, -0.22); c.quadraticCurveTo(-len * 0.5, -wd * 0.75, -len, -wd + sw);
+        for (let i = 1; i <= 5; i++) { const y = -wd + wd * 2 * i / 5; c.quadraticCurveTo(-len - 0.12, y - wd / 5 + sw, -len, y + sw); } // scalloped lace hem
+        c.quadraticCurveTo(-len * 0.5, wd * 0.75, 0.02, 0.22); c.closePath();
+      }, fill, '#ffffffd0', 0.025);
+      for (let i = 0; i < 5; i++) p.o(-len + 0.02, -wd + wd * 2 * (i + 0.5) / 5 + sw, 0.025, 0.025, '#fff');
+    }
+    p.o(0, 0, 0.2, 0.22, '#fffdfa', '#d9d2cc', 0.02);
+    p.ring(5, 0.13, (x, y) => rose(p, x - 0.04, y, 0.075, '#fff', '#e3c9cf'));
+    const tip = i => { const k = i / 4 - 0.5, a = k * 2.5, r = 0.2 + 0.15 * (1 - Math.abs(k) * 1.2); return [Math.cos(a) * r, Math.sin(a) * r]; };
+    p.path(c => { c.moveTo(Math.cos(-1.5) * 0.2, Math.sin(-1.5) * 0.2); for (let i = 0; i < 5; i++) { c.lineTo(...tip(i)); if (i < 4) { const a = (i + 0.5) / 4 * 2.5 - 1.25; c.lineTo(Math.cos(a) * 0.21, Math.sin(a) * 0.21); } } c.lineTo(Math.cos(1.5) * 0.2, Math.sin(1.5) * 0.2); c.arc(0, 0, 0.16, 1.5, -1.5, true); c.closePath(); }, '#eef4fa', '#93a5b8', 0.02); // tiara over the brow
+    for (let i = 0; i < 5; i++) { const [x, y] = tip(i); p.o(x, y, 0.035, 0.035, i === 2 ? '#8fd4ff' : '#fff', '#93a5b8', 0.012); gleam(p, x, y, 0.1, t * 2.5 + i * 2.2); }
+  },
+  bridediamonds(p, t) {
+    for (const dx of [-0.12, 0.1]) p.path(c => garland(9, (x, y, i) => c[i ? 'lineTo' : 'moveTo'](x + dx, y)), null, '#b4c0cc', 0.06);
+    garland(9, (x, y) => p.o(x - 0.12, y, 0.075, 0.075, '#f4fbff', '#8fa4b8', 0.035));
+    garland(7, (x, y, i) => { const r = i === 3 ? 0.24 : 0.15; p.at(x + (i === 3 ? 0.22 : 0.12), y, 0, () => { p.poly([[r, 0], [r * 0.2, r * 0.8], [-r * 0.7, r * 0.5], [-r * 0.7, -r * 0.5], [r * 0.2, -r * 0.8]], i === 3 ? '#9fdcff' : '#e4f6ff', '#6f8ca6', 0.04); p.poly([[r * 0.5, 0], [-r * 0.2, r * 0.35], [-r * 0.2, -r * 0.35]], '#ffffffc0'); }); gleam(p, x + 0.12, y, 0.28, t * 2.2 + i * 1.9); });
+  },
+  bridegown(p, t, moving) {
+    const sw = Math.sin(t * (moving ? 6 : 1.8)) * (moving ? 0.07 : 0.03);
+    const skirt = (len, wd, n, fill, edge) => p.path(c => {
+      c.moveTo(0.2, -0.5); c.bezierCurveTo(-0.15, -1.0, -0.6, -wd, -len, -wd + sw);
+      for (let i = 1; i <= n; i++) { const y = -wd + wd * 2 * i / n; c.quadraticCurveTo(-len - 0.16, y - wd / n + sw, -len, y + sw); }
+      c.bezierCurveTo(-0.6, wd, -0.15, 1.0, 0.2, 0.5); c.closePath();
+    }, fill, edge, 0.035);
+    skirt(1.62, 1.0, 9, '#f3edf0', '#cbbcc4'); skirt(1.3, 1.06, 8, '#faf5f6', '#d6c9d0'); skirt(0.95, 1.03, 7, '#fffdfd', '#ded3d9'); // tiers of the train
+    p.path(c => { for (const y of [-0.7, -0.35, 0, 0.35, 0.7]) { c.moveTo(0.05, y * 0.55); c.quadraticCurveTo(-0.4, y * 0.95, -0.88, y * 1.2 + sw); } }, null, '#e6dbe1', 0.03); // folds
+    p.path(c => { c.moveTo(0.1, -0.56); c.quadraticCurveTo(0.6, -0.72, 0.86, -0.34); c.quadraticCurveTo(0.62, -0.2, 0.66, 0); c.quadraticCurveTo(0.62, 0.2, 0.86, 0.34); c.quadraticCurveTo(0.6, 0.72, 0.1, 0.56); c.closePath(); }, '#fffdfd', '#d0c2ca', 0.035); // bodice, sweetheart neckline
+    for (const s of [-1, 1]) for (const [x, y] of [[0.6, 0.22], [0.42, 0.14], [0.28, 0.32], [0.48, 0.4], [0.68, 0.36]]) p.o(x, s * y, 0.035, 0.035, '#f1e6cf', '#d2bd94', 0.015); // beading
+    p.path(c => { c.moveTo(0.12, -0.6); c.quadraticCurveTo(0.2, 0, 0.12, 0.6); }, null, '#f2c6d3', 0.13); // sash
+    for (const s of [-1, 1]) { p.path(c => { c.moveTo(0.1, 0); c.quadraticCurveTo(-0.25, s * 0.16, -0.5, s * 0.2 + sw); c.lineTo(-0.5, s * 0.34 + sw); c.quadraticCurveTo(-0.2, s * 0.28, 0.1, 0); }, '#f7d6e0', '#d89cb0', 0.025); p.o(0.09, s * 0.22, 0.12, 0.22, '#f7d6e0', '#d89cb0', 0.03); } // bow
+    p.o(0.1, 0, 0.09, 0.09, '#fff', '#d89cb0', 0.03);
+    for (let i = 0; i < 7; i++) gleam(p, -0.3 - (i % 4) * 0.35, Math.sin(i * 2.6) * 0.75, 0.13, t * 1.6 + i * 1.7);
+  },
+  brideshoes(p) {
+    p.o(0.2, 0, 1.25, 0.92, '#d6f1ffd8', '#7fb4d6', 0.12);
+    p.o(-0.15, 0, 0.62, 0.55, '#8fc6e890', '#7fb4d6', 0.08);
+    p.path(c => c.arc(0.2, 0, 0.95, -1.2, -0.3), null, '#fffffff0', 0.14);
+    p.heart(0.85, 0, 0.26, '#ffffff', '#7fb4d6', 0.06, Math.PI); p.star(0.55, 0.5, 0.3, '#fff', null, 0, 0, 4, 0.22);
+  },
+  groomhat(p) {
+    p.o(0, 0, 0.35, 0.33, '#8d939f', '#4c525e');
+    p.o(0, 0, 0.32, 0.3, null, '#b9bec8', 0.02);
+    p.o(0, 0, 0.23, 0.22, '#fbfaf6', '#c9c5bb', 0.015); // satin band
+    p.o(0, 0, 0.185, 0.18, '#a5abb6', '#4c525e', 0.025);
+    p.path(c => c.arc(0, 0, 0.12, 3.4, 4.8), null, '#ffffff80', 0.04); // silk shine
+    p.leaf(-0.02, 0.22, 0.17, 0.07, 2.4, '#5aa84a', '#2c6a28', 0.015); rose(p, 0.02, 0.23, 0.1, '#fff', '#d8c3c8');
+  },
+  groomtie(p, t) {
+    p.path(c => c.roundRect(-0.24, -0.62, 0.48, 1.24, 0.16), '#ffffff', '#c8c8d0', 0.06); // starched collar
+    for (const s of [-1, 1]) p.poly([[0.22, 0], [0.5, s * 0.3], [0.2, s * 0.5]], '#fff', '#c8c8d0', 0.05); // wing tips
+    for (const s of [-1, 1]) { p.path(c => { c.moveTo(0.16, 0); c.lineTo(-0.2, s * 0.78); c.quadraticCurveTo(0.16, s * 0.92, 0.52, s * 0.78); c.closePath(); }, '#1b1b22', '#000', 0.06); p.path(c => { c.moveTo(0.18, s * 0.28); c.lineTo(0.08, s * 0.66); }, null, '#ffffff50', 0.06); }
+    p.o(0.16, 0, 0.2, 0.2, '#2c2c36', '#000', 0.06);
+    p.o(0.16, 0, 0.1, 0.1, '#e4f6ff', '#f4c430', 0.06); gleam(p, 0.16, 0, 0.3, t * 2); // diamond stud
+  },
+  groomcoat(p, t, moving) {
+    const sw = Math.sin(t * (moving ? 8 : 2)) * (moving ? 0.07 : 0.02);
+    for (const s of [-1, 1]) p.path(c => { c.moveTo(-0.3, s * 0.02); c.lineTo(-0.3, s * 0.85); c.quadraticCurveTo(-0.9, s * 0.86, -1.5, s * (0.5 + sw)); c.quadraticCurveTo(-1.55, s * (0.28 + sw), -1.38, s * (0.2 + sw)); c.quadraticCurveTo(-0.9, s * 0.12, -0.3, s * 0.02); c.closePath(); }, '#1d1d25', '#08080c', 0.04); // tails
+    p.path(c => { c.moveTo(0.84, -0.34); c.quadraticCurveTo(0.6, -0.95, -0.1, -0.95); c.quadraticCurveTo(-0.6, -0.9, -0.62, -0.5); c.lineTo(-0.55, 0.5); c.quadraticCurveTo(-0.6, 0.9, -0.1, 0.95); c.quadraticCurveTo(0.6, 0.95, 0.84, 0.34); c.closePath(); }, '#26262f', '#08080c', 0.04);
+    p.poly([[0.9, -0.3], [0.9, 0.3], [0.02, 0]], '#fff', '#c8c8d0', 0.025); // shirt front
+    for (const x of [0.72, 0.52, 0.32]) p.o(x, 0, 0.04, 0.04, '#26262f');
+    for (const s of [-1, 1]) p.poly([[0.9, s * 0.28], [0.72, s * 0.58], [0.5, s * 0.42], [0.46, s * 0.54], [-0.06, 0]], '#42424f', '#08080c', 0.03); // satin lapels
+    p.path(c => { c.moveTo(-0.08, 0); c.lineTo(-0.57, 0); }, null, '#08080c', 0.03);
+    for (const s of [-1, 1]) for (const x of [-0.2, -0.45]) p.o(x, s * 0.26, 0.055, 0.055, '#f4c430', '#b5841a', 0.02);
+    p.leaf(0.5, 0.6, 0.28, 0.1, 2.6, '#5aa84a', '#2c6a28', 0.02); rose(p, 0.52, 0.56, 0.14, '#fff', '#d8c3c8'); // buttonhole rose
+    p.poly([[0.36, -0.72], [0.2, -0.5], [0.34, -0.46], [0.46, -0.6]], '#fff', '#c8c8d0', 0.02); // pocket square
+  },
+  groomshoes(p) {
+    p.o(0.25, 0, 1.28, 0.95, '#16161b', '#000', 0.12);
+    p.o(0.95, -0.28, 0.32, 0.14, '#ffffffa0', null, 0, 0.3);
+    p.path(c => { c.arc(0.1, 0, 0.95, Math.PI * 0.55, Math.PI * 1.45); c.quadraticCurveTo(0.45, 0, -0.05, 0.94); c.closePath(); }, '#fbfaf6', '#b9b5aa', 0.08); // spats
+    for (const x of [-0.5, -0.15]) p.o(x, 0.42, 0.1, 0.1, '#16161b');
+  },
+};
+const DRAW = { ...HATS, ...FACES, ...NECKS, ...BACKS, ...SHOES, ...WEDDING };
 
 // Draws a seasonal item if `kind` is one drawn here; (sx, sy) = its unit in the current frame. Returns whether it did.
 export function drawSeasonal(c, kind, sx, sy = sx, time = 0, moving = false) {
