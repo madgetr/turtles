@@ -771,6 +771,76 @@
       display: none;
     }
 
+    #trickbar {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: calc(env(safe-area-inset-bottom) + 92px + var(--turtle-row, 0px));
+      display: flex;
+      gap: 5px;
+      padding: 5px;
+      border-radius: 18px;
+      background: #0009;
+      backdrop-filter: blur(6px);
+      color: #fff;
+      font-size: 13px;
+      max-width: calc(100vw - 16px);
+    }
+
+    #trickbar.up { /* the toy or food row is below it */
+      bottom: calc(env(safe-area-inset-bottom) + 148px + var(--turtle-row, 0px));
+    }
+
+    body.visiting #trickbar {
+      bottom: calc(env(safe-area-inset-bottom) + 18px);
+    }
+
+    #trickbar[hidden] {
+      display: none;
+    }
+
+    #trickbar b {
+      padding: 8px 10px;
+    }
+
+    #trickbar button {
+      border: 0;
+      border-radius: 13px;
+      min-width: 70px;
+      padding: 5px 6px;
+      font-size: 22px;
+      line-height: 1.1;
+      color: #fff;
+      background: #fff2;
+      display: grid;
+      justify-items: center;
+      gap: 1px;
+    }
+
+    #trickbar button:active {
+      background: #fff5;
+    }
+
+    #trickbar span {
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    #trickbar i {
+      font-style: normal;
+      font-size: 10px;
+      line-height: 13px;
+      color: #b8f08c;
+    }
+
+    body.tricks-open {
+      --trick-row: 70px;
+    }
+
+    body.tricks-up {
+      --trick-row: 84px;
+    }
+
     #paintbar {
       position: fixed;
       left: 50%;
@@ -1145,6 +1215,12 @@
       padding: 14px;
       display: grid;
       gap: 8px;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
+    }
+
+    #menu .traits .known {
+      text-align: right;
     }
 
     #menu .title {
@@ -1607,7 +1683,7 @@
     #hint {
       position: fixed;
       left: 50%;
-      bottom: calc(env(safe-area-inset-bottom) + 146px + var(--turtle-row, 0px));
+      bottom: calc(env(safe-area-inset-bottom) + 146px + var(--turtle-row, 0px) + var(--trick-row, 0px));
       transform: translateX(-50%);
       background: #000a;
       color: #fff;
@@ -2026,6 +2102,7 @@ body.visiting #arrangebar {
       <div class="row2"><button class="no"></button><button class="yes"></button></div>
     </div>
   </div>
+  <div id="trickbar" hidden></div>
   <div id="visitbar" hidden><span></span><button></button></div>
   <div id="book" class="sheet" hidden>
     <div class="card">
@@ -2133,6 +2210,7 @@ body.visiting #arrangebar {
     <div class="one" hidden>
       <b class="who"></b>
       <button data-act="stats">📊<span>Stats</span></button>
+      <button data-act="tricks">🎪<span>Tricks</span></button>
       <button data-act="dress">👕<span>Dress up</span></button>
       <button data-act="vet" hidden>💊<span></span></button>
       <button data-act="deselect" aria-label="Deselect">✖️</button>
