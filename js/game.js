@@ -9,8 +9,14 @@ const TRAILER = !LAB && new URLSearchParams(location.search).has('trailer');
 let cleanView = false; // trailer: HUD and toolbar hidden, the yard fills the screen
 const sfx = (name, p) => { if (!p || inView(p, 80, viewRect())) snd.play(name); };
 const cv = document.getElementById('c');
-const ctx = cv.getContext('2d');
-let W = 0, H = 0, DPR = 1, dprCap = 2.5; // dprCap drops on slow devices (see frame())
+const mainCtx = cv.getContext('2d', { alpha: false }); // every frame covers the whole canvas, so the page needn't blend it
+let ctx = mainCtx; // pointed at a sprite's own canvas while that sprite is being drawn (see sprite())
+// Small tablets (Amazon Fire etc.) start in lite mode: no blur behind the HUD, and no more pixels than CSS ones.
+// Any other device that turns out slow drops into it too (see adaptRes()).
+const LOW_END = /\bSilk\/|\bKF[A-Z]{2,6}\b/.test(navigator.userAgent) || (navigator.deviceMemory || 8) <= 2;
+let W = 0, H = 0, DPR = 1, dprCap = LOW_END ? 1 : 2.5; // dprCap drops on slow devices (see adaptRes())
+const setLite = () => document.body.classList.add('lite');
+if (LOW_END) setLite();
 let TOP = 70, BOTTOM = 110; // space taken by the HUD and toolbar (CSS px), measured from the page in resize()
 
 // ---------- helpers ----------
@@ -389,10 +395,11 @@ function makeSand() {
   }
   for (let i = 0; i < 1500; i++) { g.fillStyle = r() < 0.5 ? '#00000012' : '#ffffff1c'; g.fillRect(r() * n, r() * n, 1.5, 1.5); }
   g.getImageData(0, 0, 1, 1);
-  sandPat = ctx.createPattern(c, 'repeat');
+  sandPat = mainCtx.createPattern(c, 'repeat');
   sandPat.setTransform(new DOMMatrix().scale(1 / k));
 }
 function makeDeco() {
+  clearYardTiles();
   let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const tuft = (x, y) => ({ t: 'grass', x, y, blades: Array.from({ length: 7 }, (_, b) => ({ a: -Math.PI / 2 + (r() - 0.5) * 1.2, l: 8 + r() * 12, c: b % 3 })) });
   deco = [];
@@ -406,11 +413,104 @@ function makeDeco() {
   for (let i = 0; i < YW * YH / 30000; i++) deco.push(tuft(r() * YW, r() * YH));
 }
 const PEBBLE = ['#a8988a', '#8f8274', '#c4b8a8', '#7d7468'], GRASS = ['#5d8a3a', '#6f9e45', '#4c7630'];
+// ---- bitmap caches ----
+// Filling hundreds of little paths every frame is what slows small tablets down, so anything that doesn't move is
+// drawn once into a bitmap. Like the other helper canvases these are *software* canvases (see drawNight).
+const softCanvas = (w, h) => { const k = document.createElement('canvas'); k.width = w; k.height = h; return k.getContext('2d', { willReadFrequently: true }); };
+let buildUntil = 0; // each frame may spend a few ms building bitmaps; the rest waits for later frames
+const canBuild = () => performance.now() < buildUntil;
+// Bitmaps are kept at a few fixed zoom steps (half-octaves) so pinching doesn't redraw them constantly.
+const resStep = () => 2 ** (Math.ceil(Math.log2(DPR * cam.z) * 2 - 0.3) / 2);
+const sprites = new Map(), SPRITE_PX = 1200, SPRITE_BUDGET = 14e6; // biggest side, and total pixels kept
+let spritePx = 0;
+function dropSprite(key, sp) { spritePx -= sp.cv.width * sp.cv.height; sp.cv.width = sp.cv.height = 0; sprites.delete(key); }
+// Draw `paint` (which draws around x, y) through a cached bitmap of the box -l..r, -t..b around that point.
+// `key` must change whenever the picture would. Falls back to drawing directly if it's too big or not built yet.
+function sprite(key, x, y, l, t, r, b, paint) {
+  const res = resStep();
+  let sp = sprites.get(key);
+  if (!sp || sp.res !== res) {
+    const w = Math.ceil((l + r) * res), h = Math.ceil((t + b) * res), build = canBuild();
+    if (LAB || ctx !== mainCtx || w > SPRITE_PX || h > SPRITE_PX || (!sp && !build)) return paint();
+    if (build) {
+      if (sp) dropSprite(key, sp);
+      const g = softCanvas(w, h);
+      g.setTransform(res, 0, 0, res, (l - x) * res, (t - y) * res);
+      ctx = g; try { paint(); } finally { ctx = mainCtx; }
+      sp = { cv: g.canvas, res, w: w / res, h: h / res };
+      spritePx += w * h; sprites.set(key, sp);
+      for (const [k, o] of sprites) { if (spritePx <= SPRITE_BUDGET || k === key) break; dropSprite(k, o); } // oldest first
+    }
+  }
+  sprites.delete(key); sprites.set(key, sp); // most recently used goes last
+  ctx.drawImage(sp.cv, x - l, y - t, sp.w, sp.h);
+}
+// A placed thing that never moves by itself.
+const still = (o, key, rx, up2, down, paint) => sprite(`${o.kind}|${o.type || ''}|${o.seed || 0}|${key}`, o.x, o.y, rx, up2, rx, down, paint);
+
+// The yard itself (sand, pebbles, painted ground, fence) is cut into square tiles.
+const YT = 512, yardTiles = new Map(); // `${res}|${tx}|${ty}` -> { g, res, tx, ty, used }
+let yardTick = 0, yardFar = null, yardRes = 0; // yardFar = the whole yard, small, shown under tiles that aren't ready yet; yardRes = last zoom step with all its tiles ready
+function clearYardTiles() { for (const t of yardTiles.values()) t.g.canvas.width = 0; yardTiles.clear(); yardFar = null; }
+function paintTile(g, res, tx, ty, r) { // r = world rect to repaint (default: the whole tile)
+  const n = YT / res, x0 = tx * n, y0 = ty * n;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.beginPath();
+  if (r) { const a = Math.floor((r.x0 - x0) * res), b = Math.floor((r.y0 - y0) * res); g.rect(a, b, Math.ceil((r.x1 - x0) * res) - a, Math.ceil((r.y1 - y0) * res) - b); } else g.rect(0, 0, YT, YT);
+  g.clip();
+  g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
+  paintYard(g, r || { x0, y0, x1: x0 + n, y1: y0 + n });
+  g.restore();
+}
+function refreshGround() { // painted ground changed: rebuild its shapes, then the bits of tile that show them
+  if (!gDirty.size && !gRects.length) return;
+  const all = gDirty.has('all');
+  buildGround();
+  if (all) clearYardTiles();
+  else for (const r of gRects) for (const [k, t] of yardTiles) {
+    const n = YT / t.res; if (r.x1 < t.tx * n || r.x0 > (t.tx + 1) * n || r.y1 < t.ty * n || r.y0 > (t.ty + 1) * n) continue;
+    if (yardTick - t.used > 2) { t.g.canvas.width = 0; yardTiles.delete(k); } else paintTile(t.g, t.res, t.tx, t.ty, r);
+  }
+  if (gRects.length) yardFar = null;
+  gRects.length = 0;
+}
 function drawYard(v) {
-  const c = ctx;
-  c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  c.fillStyle = '#4a7230'; c.fillRect(0, 0, W, H); // lawn outside the fence
+  const c = ctx, res = resStep(), k = DPR * cam.z, ox = DPR * vcx() - cam.x * k, oy = DPR * vcy() - cam.y * k;
+  refreshGround(); yardTick++;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = '#4a7230'; c.fillRect(0, 0, cv.width, cv.height); // lawn outside the fence
+  const range = rs => { const n = YT / rs; return [Math.floor(Math.max(v.x0, -20) / n), Math.floor(Math.max(v.y0, -20) / n), Math.floor(Math.min(v.x1, YW + 20) / n), Math.floor(Math.min(v.y1, YH + 20) / n)]; };
+  const put = rs => { // tile edges land on whole pixels so no seams show
+    const [a, b, d, e] = range(rs), n = YT / rs;
+    for (let tx = a; tx <= d; tx++) for (let ty = b; ty <= e; ty++) {
+      const t = yardTiles.get(`${rs}|${tx}|${ty}`); if (!t) continue;
+      t.used = yardTick;
+      const x = Math.round(ox + tx * n * k), y = Math.round(oy + ty * n * k);
+      c.drawImage(t.g.canvas, x, y, Math.round(ox + (tx + 1) * n * k) - x, Math.round(oy + (ty + 1) * n * k) - y);
+    }
+  };
+  const [a, b, d, e] = range(res);
+  let missing = 0, built = 0, seen = 0;
+  for (let tx = a; tx <= d; tx++) for (let ty = b; ty <= e; ty++) {
+    seen++; const key = `${res}|${tx}|${ty}`; if (yardTiles.has(key)) continue;
+    if (built && !canBuild()) { missing++; continue; } // always at least one a frame
+    const g = softCanvas(YT, YT); paintTile(g, res, tx, ty); built++;
+    yardTiles.set(key, { g, res, tx, ty, used: yardTick });
+  }
+  if (missing) {
+    if (!yardFar) {
+      const m = 24, f = Math.min(1, 640 / Math.max(YW + 2 * m, YH + 2 * m)), g = softCanvas(Math.ceil((YW + 2 * m) * f), Math.ceil((YH + 2 * m) * f));
+      g.setTransform(f, 0, 0, f, m * f, m * f); paintYard(g, { x0: -m, y0: -m, x1: YW + m, y1: YH + m }); yardFar = { g, m, f };
+    }
+    const F = yardFar; c.drawImage(F.g.canvas, ox - F.m * k, oy - F.m * k, F.g.canvas.width / F.f * k, F.g.canvas.height / F.f * k);
+    if (yardRes && yardRes !== res) put(yardRes);
+  } else yardRes = res;
+  put(res);
+  const cap = Math.max(24, seen * 2);
+  if (yardTiles.size > cap) for (const [key, t] of [...yardTiles].sort((p, q) => p[1].used - q[1].used)) { if (yardTiles.size <= cap || t.used === yardTick) break; t.g.canvas.width = 0; yardTiles.delete(key); }
   worldTransform();
+}
+function paintYard(c, v) { // everything in the yard that never moves, for world rect v
+  c.fillStyle = '#4a7230'; c.fillRect(v.x0 - 2, v.y0 - 2, v.x1 - v.x0 + 4, v.y1 - v.y0 + 4);
   c.fillStyle = '#0003'; c.fillRect(6, 8, YW, YH);
   c.fillStyle = sandPat; c.fillRect(0, 0, YW, YH);
   // one path per colour: hundreds of separate little strokes are what slows small tablets down
@@ -431,7 +531,7 @@ function drawYard(v) {
   c.fillStyle = '#ffffff40'; c.fill(shine);
   c.lineWidth = 2; c.lineCap = 'round';
   grass.forEach((G, i) => { c.strokeStyle = GRASS[i]; c.stroke(G); });
-  drawGround(v);
+  drawChunks(gChunks, v, c);
   // wooden fence
   c.strokeStyle = '#6b4a2a'; c.lineWidth = 7; c.strokeRect(-4, -4, YW + 8, YH + 8);
   c.strokeStyle = '#9a6e40'; c.lineWidth = 3; c.strokeRect(-4, -4, YW + 8, YH + 8);
@@ -1337,16 +1437,18 @@ function soilStep(t, dt) {
 const bars = ['health', 'hunger', 'thirst', 'clean', 'happy'].map(k => [k, document.getElementById('b-' + k)]);
 const stageEl = document.getElementById('stage');
 const starsEl = document.getElementById('stars');
+const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 function drawHud() {
   syncTools();
-  starsEl.textContent = `⭐ ${stars}`;
+  setText(starsEl, `⭐ ${stars}`);
   const live = turtles.filter(own);
-  if (isPicked()) stageEl.textContent = `${st.health < SICK ? '🤒' : '🐢'} ${T.name} · ` + (T.growth >= 1 ? 'Adult' : `${stageOf(T.growth)} · ${Math.floor(T.growth * 100)}%`) + (st.health < SICK ? ' · sick' : '') + '  ⋯';
-  else stageEl.textContent = `🐢 ${live.length} turtles` + (live.some(t => t.st.health < SICK) ? ' · 🤒 someone is sick' : '');
+  if (isPicked()) setText(stageEl, `${st.health < SICK ? '🤒' : '🐢'} ${T.name} · ` + (T.growth >= 1 ? 'Adult' : `${stageOf(T.growth)} · ${Math.floor(T.growth * 100)}%`) + (st.health < SICK ? ' · sick' : '') + '  ⋯');
+  else setText(stageEl, `🐢 ${live.length} turtles` + (live.some(t => t.st.health < SICK) ? ' · 🤒 someone is sick' : ''));
   for (const [k, el] of bars) { // nobody picked: the bars show the yard average
     const v = isPicked() ? st[k] : live.reduce((a, t) => a + t.st[k], 0) / Math.max(1, live.length);
-    el.style.width = v + '%';
-    el.style.background = v < 25 ? '#ef6a5a' : v < 50 ? '#f2c14e' : '#8fd16a';
+    const w = `${Math.round(v * 2) / 2}%`, col = v < 25 ? '#ef6a5a' : v < 50 ? '#f2c14e' : '#8fd16a';
+    if (el._w !== w) el.style.width = el._w = w;
+    if (el._c !== col) el.style.background = el._c = col;
   }
 }
 
@@ -1455,7 +1557,15 @@ const MORPH_SKIN = { charcoal: { skin: ['#7d8a70', '#3e4636'], dark: ['#4a5440',
 
 // Hatchlings: bright, round, big head and eyes, bit of eggshell. Juveniles: bold yellow rays on the shell.
 // Adults: dark, longer shell, growth rings, head stripes, long claws, moss and scratches.
+const sickness = () => clamp((SICK - T.st.health) / SICK, 0, 1);
+const looks = new WeakMap(); // turtle -> { key, L }: the palette only changes as it grows, sickens or recovers
 function look(g) {
+  const key = `${Math.round(g * 500)}|${T.tint.shell}|${T.tint.skin}|${T.tint.light}|${Math.round(sickness() * 40)}|${(T.morph || {}).color || ''}`;
+  let o = looks.get(T);
+  if (!o || o.key !== key) looks.set(T, o = { key, L: makeLook(g) });
+  return o.L;
+}
+function makeLook(g) {
   let { shell: h, skin: hs, light: lt } = T.tint; // this turtle's own slight color variation
   const sick = clamp((SICK - T.st.health) / SICK, 0, 1) * 0.65, M = T.morph || {};
   if (M.color === 'dark') lt -= 0.3;
@@ -1948,8 +2058,88 @@ function drawHat(c, kind, S, hs, time = 0) {
   }
   c.restore();
 }
+function drawShell(c, L, g, S, mud) { // at the origin, facing right
+  const ar = L.aspect, k = ar / 0.84;
+  const sg = c.createRadialGradient(-S * 0.2, -S * 0.25, S * 0.1, 0, 0, S * 1.1);
+  sg.addColorStop(0, L.shellHi); sg.addColorStop(0.7, L.shellMid); sg.addColorStop(1, L.shellLo);
+  if ((T.morph || {}).spikes) { // triangle spikes poking out all round the rim (gaps for head and tail)
+    const n = 18, len = Math.max(S * 0.3, 6), half = Math.PI / n * 0.7; // a minimum length so hatchlings' spikes still show
+    for (let i = 0; i < n; i++) {
+      const a = (i + 0.5) / n * Math.PI * 2;
+      if (Math.abs(angDiff(a, 0)) < 0.5 || Math.abs(angDiff(a, Math.PI)) < 0.4) continue;
+      const pt = (ang, k) => [Math.cos(ang) * (S * k), Math.sin(ang) * (S * ar * k)];
+      const [bx1, by1] = pt(a - half, 0.92), [bx2, by2] = pt(a + half, 0.92), [tx, ty] = pt(a, 1 + len / S);
+      c.fillStyle = L.rim; c.beginPath(); c.moveTo(bx1, by1); c.lineTo(tx, ty); c.lineTo(bx2, by2); c.closePath(); c.fill();
+      const [mx, my] = pt(a - half * 0.25, 0.95); // lighter face on one side so each spike looks 3D
+      c.fillStyle = L.spine; c.beginPath(); c.moveTo(bx1, by1); c.lineTo(tx, ty); c.lineTo(mx, my); c.closePath(); c.fill();
+    }
+  }
+  c.fillStyle = L.rim; c.beginPath(); c.ellipse(0, 0, S + 2.5, S * ar + 2.5, 0, 0, 7); c.fill();
+  c.fillStyle = sg; c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, 7); c.fill();
+  c.strokeStyle = L.rim; c.lineWidth = Math.max(1, S * 0.04);
+  const marg = Math.round(lerp(16, 24, g));
+  for (let i = 0; i < marg; i++) {
+    const a = i / marg * Math.PI * 2;
+    c.beginPath(); c.moveTo(Math.cos(a) * S * 0.82, Math.sin(a) * S * ar * 0.81); c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar); c.stroke();
+  }
+  c.beginPath(); c.ellipse(0, 0, S * 0.82, S * ar * 0.81, 0, 0, 7); c.stroke();
+  c.lineWidth = Math.max(1, S * 0.055);
+  const scutes = [];
+  for (const y of [-1, 1]) for (const x of [-0.42, 0, 0.42]) scutes.push([x * S, y * S * 0.4 * k, S * 0.24, L.scute]);
+  for (const x of [-0.5, 0, 0.5]) scutes.push([x * S, 0, S * 0.22, L.spine]);
+  for (const [x, y, r, col] of scutes) { hex(c, x, y, r, Math.PI / 6); c.fillStyle = col; c.fill(); c.stroke(); }
+  const Mo = T.morph || {};
+  if (Mo.pattern === 'spots') { // little yellow spots on every scute
+    c.fillStyle = Mo.color === 'albino' ? 'rgba(230,170,140,0.9)' : LIGHT_SHELL.has(Mo.color) ? 'rgba(90,52,20,0.75)' : 'rgba(250,214,92,0.9)';
+    for (const [x, y, r] of scutes) for (let i = 0; i < 3; i++) { const a = i * 2.1 + x * 0.1; c.beginPath(); c.arc(x + Math.cos(a) * r * 0.45, y + Math.sin(a) * r * 0.45, Math.max(0.8, r * 0.15), 0, 7); c.fill(); }
+  }
+  if (Mo.pattern === 'stripes') { // bold stripes radiating across the shell
+    c.save(); c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, 7); c.clip();
+    c.strokeStyle = LIGHT_SHELL.has(Mo.color) ? 'rgba(90,52,20,0.6)' : 'rgba(240,200,70,0.75)'; c.lineWidth = Math.max(1, S * 0.07); c.lineCap = 'round';
+    for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; c.beginPath(); c.moveTo(Math.cos(a) * S * 0.25, Math.sin(a) * S * ar * 0.25); c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar); c.stroke(); }
+    c.restore();
+  }
+  // juvenile rays: bright lines radiating from each scute's center
+  if (L.rays > 0.02) {
+    c.strokeStyle = `rgba(245,214,96,${Math.min(1, L.rays)})`; c.lineWidth = Math.max(1, S * 0.035); c.lineCap = 'round';
+    for (const [x, y, r] of scutes) {
+      c.fillStyle = `rgba(245,214,96,${Math.min(1, L.rays)})`; c.beginPath(); c.arc(x, y, r * 0.18, 0, 7); c.fill();
+      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + Math.PI / 6; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.25, y + Math.sin(a) * r * 0.25); c.lineTo(x + Math.cos(a) * r * 0.75, y + Math.sin(a) * r * 0.75); c.stroke(); }
+    }
+  }
+  // growth rings: one more per stage
+  if (L.rings) {
+    c.strokeStyle = 'rgba(30,20,8,0.35)'; c.lineWidth = Math.max(0.8, S * 0.022);
+    for (const [x, y, r] of scutes) for (let i = 1; i <= L.rings; i++) { hex(c, x, y, r * (1 - i * 0.17), Math.PI / 6); c.stroke(); }
+  }
+  // adult wear: moss and a scratch
+  if (L.moss > 0) {
+    c.fillStyle = `rgba(92,128,52,${L.moss * 0.55})`;
+    for (const [x, y, r] of [[-0.55, 0.45, 0.2], [-0.7, 0.2, 0.13], [0.35, -0.55, 0.14], [-0.4, -0.6, 0.1]]) { c.beginPath(); c.ellipse(x * S, y * S * k, r * S, r * S * 0.75, x, 0, 7); c.fill(); }
+    c.strokeStyle = `rgba(230,215,180,${L.moss * 0.5})`; c.lineWidth = Math.max(1, S * 0.025);
+    c.beginPath(); c.moveTo(S * 0.15, S * 0.25 * k); c.lineTo(S * 0.5, S * 0.42 * k); c.moveTo(S * 0.2, S * 0.36 * k); c.lineTo(S * 0.42, S * 0.47 * k); c.stroke();
+  }
+  // dome shine (glossier on babies)
+  c.fillStyle = `rgba(255,255,255,${lerp(0.3, 0.12, g)})`; c.beginPath(); c.ellipse(-S * 0.15, -S * 0.3 * k, S * 0.45, S * 0.18, -0.2, 0, 7); c.fill();
+  if (mud > 0) { // mud splotches
+    c.save(); c.globalAlpha *= Math.min(1, mud * 1.3) * 0.85; c.fillStyle = '#5b3d22';
+    for (const [x, y, r] of [[-0.4, 0.3, 0.32], [0.3, -0.35, 0.26], [0.1, 0.45, 0.2], [-0.55, -0.25, 0.18], [0.55, 0.15, 0.2]]) { c.beginPath(); c.ellipse(x * S, y * S * k, r * S, r * S * 0.75, x * 3, 0, 7); c.fill(); }
+    c.restore();
+  }
+  // hatchling: a bit of eggshell still stuck on its back
+  if (L.egg > 0) {
+    c.globalAlpha = L.egg;
+    c.fillStyle = '#f7f1e2'; c.strokeStyle = '#cfc4aa'; c.lineWidth = 1;
+    c.beginPath();
+    const pts = [[-0.95, 0.15], [-0.85, -0.35], [-0.7, -0.1], [-0.6, -0.42], [-0.45, -0.12], [-0.35, -0.3], [-0.3, 0.05], [-0.5, 0.45], [-0.8, 0.5]];
+    pts.forEach(([x, y], i) => i ? c.lineTo(x * S, y * S) : c.moveTo(x * S, y * S));
+    c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#d9cdb0'; c.beginPath(); c.arc(-0.65 * S, 0.2 * S, 1, 0, 7); c.arc(-0.5 * S, 0.05 * S, 0.8, 0, 7); c.fill();
+    c.globalAlpha = 1;
+  }
+}
 function drawTurtle(time, c = ctx) {
-  const g = G(), L = look(g), wide = 1 + 0.25 * T.chub;
+  const g = G(), L = look(g), wide = 1 + 0.25 * T.chub, M = T.morph || {};
   const shiver = st.warm < MOOD.cold && !T.rest ? Math.sin(time * 55) * Math.max(0.6, S * 0.03) : 0; // cold: little shivers
   c.save(); c.translate(shiver, 0);
   if (T === sel && picked) { // selection ring
@@ -1985,10 +2175,9 @@ function drawTurtle(time, c = ctx) {
     if (boot) return drawBoot(c, boot, fx, fy, fr, out, lift); // footwear hides the claws
     c.fillStyle = '#ece4cc';
     const cr = Math.max(1, S * 0.06 * L.claw);
-    for (let k = -1; k <= 1; k++) {
-      const a = out + k * 0.5;
-      c.beginPath(); c.ellipse(fx + Math.cos(a) * (fr + cr * 0.6), fy + Math.sin(a) * (fr + cr * 0.6), cr * 1.3, cr * 0.7, a, 0, 7); c.fill();
-    }
+    c.beginPath();
+    for (let k = -1; k <= 1; k++) { const a = out + k * 0.5; c.ellipse(fx + Math.cos(a) * (fr + cr * 0.6), fy + Math.sin(a) * (fr + cr * 0.6), cr * 1.3, cr * 0.7, a, 0, 7); c.closePath(); }
+    c.fill();
   });
 
   // tail
@@ -2057,91 +2246,22 @@ function drawTurtle(time, c = ctx) {
   c.restore();
 
   // shell
-  const ar = L.aspect, k = ar / 0.84;
+  const ar = L.aspect;
   c.save(); c.translate(T.x, T.y); c.rotate(T.a); c.scale(1, wide);
-  const sg = c.createRadialGradient(-S * 0.2, -S * 0.25, S * 0.1, 0, 0, S * 1.1);
-  sg.addColorStop(0, L.shellHi); sg.addColorStop(0.7, L.shellMid); sg.addColorStop(1, L.shellLo);
-  if ((T.morph || {}).spikes) { // triangle spikes poking out all round the rim (gaps for head and tail)
-    const n = 18, len = Math.max(S * 0.3, 6), half = Math.PI / n * 0.7; // a minimum length so hatchlings' spikes still show
-    for (let i = 0; i < n; i++) {
-      const a = (i + 0.5) / n * Math.PI * 2;
-      if (Math.abs(angDiff(a, 0)) < 0.5 || Math.abs(angDiff(a, Math.PI)) < 0.4) continue;
-      const pt = (ang, k) => [Math.cos(ang) * (S * k), Math.sin(ang) * (S * ar * k)];
-      const [bx1, by1] = pt(a - half, 0.92), [bx2, by2] = pt(a + half, 0.92), [tx, ty] = pt(a, 1 + len / S);
-      c.fillStyle = L.rim; c.beginPath(); c.moveTo(bx1, by1); c.lineTo(tx, ty); c.lineTo(bx2, by2); c.closePath(); c.fill();
-      const [mx, my] = pt(a - half * 0.25, 0.95); // lighter face on one side so each spike looks 3D
-      c.fillStyle = L.spine; c.beginPath(); c.moveTo(bx1, by1); c.lineTo(tx, ty); c.lineTo(mx, my); c.closePath(); c.fill();
-    }
+  const mud = Math.ceil(clamp(T.mud || 0, 0, 1) * 10) / 10;
+  if (c !== mainCtx) drawShell(c, L, g, S, mud);
+  else { // the shell is most of the work, so it's a cached bitmap; climbing just scales it
+    const bs = T.S, m = Math.max(bs * 1.3, bs + 8) + 3, n = S / bs;
+    if (n !== 1) c.scale(n, n);
+    sprite(`shell|${looks.get(T).key}|${M.pattern || ''}|${M.spikes ? 1 : 0}|${mud}|${bs.toFixed(1)}`, 0, 0, m, m, m, m, () => drawShell(ctx, L, g, bs, mud));
+    if (n !== 1) c.scale(1 / n, 1 / n);
   }
-  c.fillStyle = L.rim; c.beginPath(); c.ellipse(0, 0, S + 2.5, S * ar + 2.5, 0, 0, 7); c.fill();
-  c.fillStyle = sg; c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, 7); c.fill();
-  c.strokeStyle = L.rim; c.lineWidth = Math.max(1, S * 0.04);
-  const marg = Math.round(lerp(16, 24, g));
-  for (let i = 0; i < marg; i++) {
-    const a = i / marg * Math.PI * 2;
-    c.beginPath(); c.moveTo(Math.cos(a) * S * 0.82, Math.sin(a) * S * ar * 0.81); c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar); c.stroke();
-  }
-  c.beginPath(); c.ellipse(0, 0, S * 0.82, S * ar * 0.81, 0, 0, 7); c.stroke();
-  c.lineWidth = Math.max(1, S * 0.055);
-  const scutes = [];
-  for (const y of [-1, 1]) for (const x of [-0.42, 0, 0.42]) scutes.push([x * S, y * S * 0.4 * k, S * 0.24, L.scute]);
-  for (const x of [-0.5, 0, 0.5]) scutes.push([x * S, 0, S * 0.22, L.spine]);
-  for (const [x, y, r, col] of scutes) { hex(c, x, y, r, Math.PI / 6); c.fillStyle = col; c.fill(); c.stroke(); }
-  const Mo = T.morph || {};
-  if (Mo.pattern === 'spots') { // little yellow spots on every scute
-    c.fillStyle = Mo.color === 'albino' ? 'rgba(230,170,140,0.9)' : LIGHT_SHELL.has(Mo.color) ? 'rgba(90,52,20,0.75)' : 'rgba(250,214,92,0.9)';
-    for (const [x, y, r] of scutes) for (let i = 0; i < 3; i++) { const a = i * 2.1 + x * 0.1; c.beginPath(); c.arc(x + Math.cos(a) * r * 0.45, y + Math.sin(a) * r * 0.45, Math.max(0.8, r * 0.15), 0, 7); c.fill(); }
-  }
-  if (Mo.pattern === 'stripes') { // bold stripes radiating across the shell
-    c.save(); c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, 7); c.clip();
-    c.strokeStyle = LIGHT_SHELL.has(Mo.color) ? 'rgba(90,52,20,0.6)' : 'rgba(240,200,70,0.75)'; c.lineWidth = Math.max(1, S * 0.07); c.lineCap = 'round';
-    for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; c.beginPath(); c.moveTo(Math.cos(a) * S * 0.25, Math.sin(a) * S * ar * 0.25); c.lineTo(Math.cos(a) * S, Math.sin(a) * S * ar); c.stroke(); }
-    c.restore();
-  }
-  if (Mo.color === 'gold') { // a shine that sweeps across the shell
+  if (M.color === 'gold') { // a shine that sweeps across the shell
     c.save(); c.beginPath(); c.ellipse(0, 0, S, S * ar, 0, 0, 7); c.clip();
     const sx = ((time * 0.5) % 2.4 - 1.2) * S;
     const sg2 = c.createLinearGradient(sx - S * 0.3, 0, sx + S * 0.3, 0);
     sg2.addColorStop(0, 'rgba(255,255,230,0)'); sg2.addColorStop(0.5, 'rgba(255,255,230,0.55)'); sg2.addColorStop(1, 'rgba(255,255,230,0)');
     c.fillStyle = sg2; c.fillRect(-S, -S, S * 2, S * 2); c.restore();
-  }
-  // juvenile rays: bright lines radiating from each scute's center
-  if (L.rays > 0.02) {
-    c.strokeStyle = `rgba(245,214,96,${Math.min(1, L.rays)})`; c.lineWidth = Math.max(1, S * 0.035); c.lineCap = 'round';
-    for (const [x, y, r] of scutes) {
-      c.fillStyle = `rgba(245,214,96,${Math.min(1, L.rays)})`; c.beginPath(); c.arc(x, y, r * 0.18, 0, 7); c.fill();
-      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + Math.PI / 6; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.25, y + Math.sin(a) * r * 0.25); c.lineTo(x + Math.cos(a) * r * 0.75, y + Math.sin(a) * r * 0.75); c.stroke(); }
-    }
-  }
-  // growth rings: one more per stage
-  if (L.rings) {
-    c.strokeStyle = 'rgba(30,20,8,0.35)'; c.lineWidth = Math.max(0.8, S * 0.022);
-    for (const [x, y, r] of scutes) for (let i = 1; i <= L.rings; i++) { hex(c, x, y, r * (1 - i * 0.17), Math.PI / 6); c.stroke(); }
-  }
-  // adult wear: moss and a scratch
-  if (L.moss > 0) {
-    c.fillStyle = `rgba(92,128,52,${L.moss * 0.55})`;
-    for (const [x, y, r] of [[-0.55, 0.45, 0.2], [-0.7, 0.2, 0.13], [0.35, -0.55, 0.14], [-0.4, -0.6, 0.1]]) { c.beginPath(); c.ellipse(x * S, y * S * k, r * S, r * S * 0.75, x, 0, 7); c.fill(); }
-    c.strokeStyle = `rgba(230,215,180,${L.moss * 0.5})`; c.lineWidth = Math.max(1, S * 0.025);
-    c.beginPath(); c.moveTo(S * 0.15, S * 0.25 * k); c.lineTo(S * 0.5, S * 0.42 * k); c.moveTo(S * 0.2, S * 0.36 * k); c.lineTo(S * 0.42, S * 0.47 * k); c.stroke();
-  }
-  // dome shine (glossier on babies)
-  c.fillStyle = `rgba(255,255,255,${lerp(0.3, 0.12, g)})`; c.beginPath(); c.ellipse(-S * 0.15, -S * 0.3 * k, S * 0.45, S * 0.18, -0.2, 0, 7); c.fill();
-  if (T.mud > 0) { // mud splotches
-    c.save(); c.globalAlpha *= Math.min(1, T.mud * 1.3) * 0.85; c.fillStyle = '#5b3d22';
-    for (const [x, y, r] of [[-0.4, 0.3, 0.32], [0.3, -0.35, 0.26], [0.1, 0.45, 0.2], [-0.55, -0.25, 0.18], [0.55, 0.15, 0.2]]) { c.beginPath(); c.ellipse(x * S, y * S * k, r * S, r * S * 0.75, x * 3, 0, 7); c.fill(); }
-    c.restore();
-  }
-  // hatchling: a bit of eggshell still stuck on its back
-  if (L.egg > 0) {
-    c.globalAlpha = L.egg;
-    c.fillStyle = '#f7f1e2'; c.strokeStyle = '#cfc4aa'; c.lineWidth = 1;
-    c.beginPath();
-    const pts = [[-0.95, 0.15], [-0.85, -0.35], [-0.7, -0.1], [-0.6, -0.42], [-0.45, -0.12], [-0.35, -0.3], [-0.3, 0.05], [-0.5, 0.45], [-0.8, 0.5]];
-    pts.forEach(([x, y], i) => i ? c.lineTo(x * S, y * S) : c.moveTo(x * S, y * S));
-    c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = '#d9cdb0'; c.beginPath(); c.arc(-0.65 * S, 0.2 * S, 1, 0, 7); c.arc(-0.5 * S, 0.05 * S, 0.8, 0, 7); c.fill();
-    c.globalAlpha = 1;
   }
   { const bk = accOn(T, 'back'); if (bk) drawBackAcc(c, bk, S, ar, time, T.v > 5); }
   c.restore();
@@ -2747,10 +2867,17 @@ function hiveTap(p) {
 }
 // Plants grow taller with time and change colour when ripe, plus a twinkle so ready ones stand out
 function drawCrop(c, x, y, f, time, sv) {
-  const k = cropK(f), ripe = k >= 1, sway = Math.sin(time * 1.6 + sv * 6) * (0.5 + k * 1.5);
+  const k = Math.floor(cropK(f) * 40) / 40, ripe = k >= 1, lean = Math.round(Math.sin(time * 1.6 + sv * 6) * 4) / 4, turn = f.crop === 'pumpkin' ? Math.round(sv * 8) / 8 : 0;
+  sprite(`crop|${f.crop}|${k}|${lean}|${turn}`, x, y, 30, 66, 30, 26, () => drawPlant(ctx, x, y, f.crop, k, ripe, lean * (0.5 + k * 1.5), turn));
+  if (ripe) {
+    const a = time * 3 + sv * 9, tw = 0.5 + 0.5 * Math.sin(a);
+    c.fillStyle = `rgba(255,245,170,${0.5 + 0.5 * tw})`; c.beginPath(); c.arc(x + 10, y - 24 + Math.sin(a * 0.7) * 3, 1.5 + tw * 1.8, 0, 7); c.fill();
+  }
+}
+function drawPlant(c, x, y, crop, k, ripe, sway, sv) {
   const leaf = (lx, ly, a, l, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(lx + Math.cos(a) * l / 2, ly + Math.sin(a) * l / 2, l / 2, l / 5, a, 0, 7); c.fill(); };
   if (k < 0.12) { leaf(x - 1, y, -2.4, 6, '#7cc45a'); leaf(x + 1, y, -0.7, 6, '#7cc45a'); return; } // sprout
-  if (f.crop === 'corn') {
+  if (crop === 'corn') {
     // corn stalks: a thick upright stalk, long arching strap leaves, ears on the side with silk, a tassel on top
     const h = 8 + k * 36, col = ripe ? '#6e9a3a' : '#5fa83e', leafCol = ripe ? '#86a845' : '#6dba48';
     c.lineCap = 'round';
@@ -2782,7 +2909,7 @@ function drawCrop(c, x, y, f, time, sv) {
       }
     }
     c.lineCap = 'butt';
-  } else if (f.crop === 'carrot') {
+  } else if (crop === 'carrot') {
     const h = 5 + k * 18;
     if (k > 0.6) { c.fillStyle = '#f08a24'; c.beginPath(); c.ellipse(x, y + 1, 3 + k * 2.5, 2 + k * 1.5, 0, 0, 7); c.fill(); }
     for (const a of [-2.25, -1.9, -1.57, -1.25, -0.9]) leaf(x, y - 1, a + sway * 0.04, h, ripe ? '#3f9a35' : '#5fb547');
@@ -2795,10 +2922,6 @@ function drawCrop(c, x, y, f, time, sv) {
       for (const dx of [-0.5, 0.5, 0]) { c.beginPath(); c.ellipse(x + dx * R * 0.9, y + 2 - R * 0.6, R * 0.6, R * 0.75, 0, 0, 7); c.fill(); }
       c.strokeStyle = '#5b3a1a'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y + 2 - R * 1.3); c.lineTo(x + 2, y - R * 1.6); c.stroke();
     }
-  }
-  if (ripe) {
-    const a = time * 3 + sv * 9, tw = 0.5 + 0.5 * Math.sin(a);
-    c.fillStyle = `rgba(255,245,170,${0.5 + 0.5 * tw})`; c.beginPath(); c.arc(x + 10, y - 24 + Math.sin(a * 0.7) * 3, 1.5 + tw * 1.8, 0, 7); c.fill();
   }
 }
 function drawFarm(v, time) {
@@ -2848,12 +2971,16 @@ function lights() {
 }
 // Darkness with lights cut out of it. Rendered small on a *software* canvas (plain pixels): GPU or
 // recorded offscreen canvases got dropped by phone GPUs. destination-out makes overlapping lights add up.
+let nightKey = '';
 const NIGHT_RES = 0.25, nightCv = document.createElement('canvas'), nctx = nightCv.getContext('2d', { willReadFrequently: true });
 function drawNight(dk) {
   if (dk < 0.02) return;
   const ls = lights(), nw = Math.max(1, Math.ceil(W * NIGHT_RES)), nh = Math.max(1, Math.ceil(H * NIGHT_RES));
   if (nightCv.width !== nw || nightCv.height !== nh) { nightCv.width = nw; nightCv.height = nh; }
   const toS = (l, k) => [((l.x - cam.x) * cam.z + vcx()) * k, ((l.y - cam.y) * cam.z + vcy()) * k, l.r * cam.z * k];
+  const key = [nw, nh, dk.toFixed(3), cam.x, cam.y, cam.z, TOP, BOTTOM, ...ls.filter(l => l.warm).flatMap(l => [l.x, l.y, l.r])].join();
+  if (key !== nightKey) { // the lights stay put, so it only changes when the camera moves
+  nightKey = key;
   const n = nctx;
   n.globalCompositeOperation = 'copy'; n.fillStyle = `rgba(10,16,44,${0.62 * dk})`; n.fillRect(0, 0, nw, nh);
   n.globalCompositeOperation = 'destination-out';
@@ -2866,6 +2993,7 @@ function drawNight(dk) {
     n.fillStyle = g; n.fillRect(sx - r, sy - r, r * 2, r * 2);
   }
   n.globalCompositeOperation = 'source-over';
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
   ctx.drawImage(nightCv, 0, 0, cv.width, cv.height);
   ctx.globalCompositeOperation = 'lighter';
@@ -2889,17 +3017,18 @@ function updateFlies(dt, dk, v) {
 }
 function drawFlies(dk) {
   if (!flies.length) return;
+  const fly = glowSprite('fly', [[0, 'rgb(230,255,130)'], [1, 'rgba(230,255,130,0)']]);
   worldTransform(); ctx.globalCompositeOperation = 'lighter';
   for (const f of flies) {
-    const a = (0.5 + 0.5 * Math.sin(f.ph * 3)) * dk, g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
-    g.addColorStop(0, `rgba(230,255,130,${a})`); g.addColorStop(1, 'rgba(230,255,130,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, 9, 0, 7); ctx.fill();
+    ctx.globalAlpha = (0.5 + 0.5 * Math.sin(f.ph * 3)) * dk;
+    ctx.drawImage(fly, f.x - 9, f.y - 9, 18, 18);
   }
-  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;  ctx.globalCompositeOperation = 'source-over';
 }
 
 // ---------- moss bed, fog machine, stone cave, shade tree ----------
-function drawMossBed(o) {
+const drawMossBed = o => still(o, '', BED.rx + 8, BED.ry + 8, BED.ry + 10, () => drawMossBedNow(o));
+function drawMossBedNow(o) {
   const c = ctx, rnd = seeded(o.seed || 0.61);
   c.fillStyle = '#0002'; c.beginPath(); c.ellipse(o.x + 4, o.y + 6, BED.rx, BED.ry, 0, 0, 7); c.fill();
   c.fillStyle = '#7a5a36'; c.beginPath(); c.ellipse(o.x, o.y, BED.rx, BED.ry, 0, 0, 7); c.fill(); // twig rim
@@ -2920,17 +3049,27 @@ function drawFogMachine(o, time) {
   c.fillStyle = '#3a454f'; c.beginPath(); c.arc(o.x - 1, o.y - 14, 6, 0, 7); c.fill(); // nozzle
   c.fillStyle = Math.sin(time * 4) > 0 ? '#7fe0ff' : '#3a8fb0'; c.beginPath(); c.arc(o.x + 9, o.y + 6, 2.5, 0, 7); c.fill();
 }
+const puffs = {};
+function glowSprite(key, stops) { // a soft round glow as a bitmap, so it isn't a new gradient every frame
+  if (puffs[key]) return puffs[key];
+  const g = softCanvas(128, 128), rg = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, col] of stops) rg.addColorStop(at, col);
+  g.fillStyle = rg; g.fillRect(0, 0, 128, 128); return (puffs[key] = g.canvas);
+}
 function drawMist(o, time, dk) {
-  const c = ctx, col = dk > 0.4 ? '190,215,255' : '255,255,255';
+  const c = ctx, col = dk > 0.4 ? '190,215,255' : '255,255,255', puff = glowSprite('mist' + col, [[0, `rgba(${col},0.42)`], [0.5, `rgba(${col},0.2)`], [1, `rgba(${col},0)`]]);
   for (let i = 0; i < 14; i++) { // puffs drift out from the nozzle and fade
     const k = (time * 0.07 + i / 14) % 1, a = i * 2.39 + Math.sin(time * 0.2 + i) * 0.3, d = 12 + k * FOG_R;
     const x = o.x + Math.cos(a) * d, y = o.y - 14 + Math.sin(a) * d * 0.7, r = 26 + k * 56;
-    const g = c.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, `rgba(${col},${0.42 * Math.sin(k * Math.PI)})`); g.addColorStop(0.5, `rgba(${col},${0.2 * Math.sin(k * Math.PI)})`); g.addColorStop(1, `rgba(${col},0)`);
-    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    c.globalAlpha = Math.sin(k * Math.PI); c.drawImage(puff, x - r, y - r, r * 2, r * 2);
   }
+  c.globalAlpha = 1;
 }
 function drawCave(o, layer, a = 1) {
+  if (layer === 'roof' && a < 0.98) return drawCaveNow(o, layer, a); // roof fading in or out
+  still(o, layer + CAVE.r, CAVE.r * 1.1 + 14, CAVE.r + 8, CAVE.r * 1.1 + 14, () => drawCaveNow(o, layer, 1));
+}
+function drawCaveNow(o, layer, a = 1) {
   const c = ctx, r = CAVE.r, rnd = seeded(o.seed || 0.23);
   c.save(); c.translate(o.x, o.y);
   if (layer === 'floor') {
@@ -2952,7 +3091,8 @@ function drawCave(o, layer, a = 1) {
   c.strokeStyle = '#57524b'; c.lineWidth = 4; c.beginPath(); c.ellipse(0, 0, r * 1.1, r * 0.95, 0, 0, 7); c.stroke();
   c.restore();
 }
-function drawTrunk(o) {
+const drawTrunk = o => { const L = treeLook(o), m = L.R + Math.abs(L.lean) + 22; still(o, 'trunk', m, L.R * 0.7, L.R * 0.7 + 28, () => drawTrunkNow(o)); };
+function drawTrunkNow(o) {
   const c = ctx, L = treeLook(o);
   c.fillStyle = '#0002'; c.beginPath(); c.ellipse(o.x + L.lean + 18, o.y + 24, L.R, L.R * 0.7, 0, 0, 7); c.fill(); // shade on the ground
   c.strokeStyle = '#4a3019'; c.lineWidth = 7; c.lineCap = 'round'; // roots
@@ -2964,14 +3104,21 @@ function drawTree(o, time) {
   const under = turtles.some(t => ((t.x - cx) / L.R) ** 2 + ((t.y - cy) / (L.R * 0.72)) ** 2 < 1);
   o.fade = lerp(o.fade ?? 1, under ? 0.5 : 0.95, 0.08); // see-through while someone naps underneath
   c.save(); c.globalAlpha = o.fade;
-  const sway = Math.sin(time * 0.8 + o.x) * 2;
-  c.fillStyle = `hsl(${L.hue},${L.sat}%,${L.light - 8}%)`; // dark underside first
-  for (const b of L.blobs) { c.beginPath(); c.arc(cx + b.x + 6, cy + b.y + 8, b.r, 0, 7); c.fill(); }
-  for (const b of L.blobs) { c.fillStyle = `hsl(${L.hue},${L.sat}%,${b.l}%)`; c.beginPath(); c.arc(cx + b.x + sway, cy + b.y, b.r, 0, 7); c.fill(); }
-  c.fillStyle = `hsla(${L.hue + 8},${L.sat + 10}%,${L.light + 16}%,0.55)`; // sunlit tufts on top
-  for (const t of L.tufts) { c.beginPath(); c.arc(cx + t.x + sway, cy + t.y, t.r, 0, 7); c.fill(); }
-  c.fillStyle = L.dotCol; // blossoms or fruit
-  for (const d of L.dots) { c.beginPath(); c.arc(cx + d.x + sway, cy + d.y, d.r, 0, 7); c.fill(); }
+  const sway = Math.sin(time * 0.8 + o.x) * 2, m = L.R * 1.25 + Math.abs(L.lean) + 20;
+  still(o, 'under', m, m, m, () => {
+    const c = ctx;
+    c.fillStyle = `hsl(${L.hue},${L.sat}%,${L.light - 8}%)`; // dark underside first
+    for (const b of L.blobs) { c.beginPath(); c.arc(cx + b.x + 6, cy + b.y + 8, b.r, 0, 7); c.fill(); }
+  });
+  c.translate(sway, 0);
+  still(o, 'top', m, m, m, () => {
+    const c = ctx;
+    for (const b of L.blobs) { c.fillStyle = `hsl(${L.hue},${L.sat}%,${b.l}%)`; c.beginPath(); c.arc(cx + b.x, cy + b.y, b.r, 0, 7); c.fill(); }
+    c.fillStyle = `hsla(${L.hue + 8},${L.sat + 10}%,${L.light + 16}%,0.55)`; // sunlit tufts on top
+    for (const t of L.tufts) { c.beginPath(); c.arc(cx + t.x, cy + t.y, t.r, 0, 7); c.fill(); }
+    c.fillStyle = L.dotCol; // blossoms or fruit
+    for (const d of L.dots) { c.beginPath(); c.arc(cx + d.x, cy + d.y, d.r, 0, 7); c.fill(); }
+  });
   c.restore();
 }
 
@@ -3497,7 +3644,7 @@ const GROUND = {
   water: { name: 'Water', col: '#3f8fc4', cost: 1000 }, // dearer than every fountain upgrade together
 };
 const CHUNK = 8;
-let gChunks = new Map(), gDirty = new Set(), waterTiles = [];
+let gChunks = new Map(), gDirty = new Set(), gRects = [], waterTiles = []; // gRects = world rects whose ground changed
 function groundChanged() { gChunks = new Map(); gDirty = new Set(['all']); waterTiles = Object.keys(ground).filter(k => ground[k] === 'water').map(k => { const [c, r] = k.split(',').map(Number); return { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE }; }); }
 function nearestWater(p) { let b = null, bd = 1e9; for (const w of waterTiles) { const d = dist(w, p); if (d < bd) { bd = d; b = w; } } return b; } // a tile centre (same object each time)
 const tileRand = (c, r) => seeded(((c * 73856093) ^ (r * 19349663)) % 1000003 / 1000003 + 0.0001);
@@ -3557,14 +3704,13 @@ function buildChunk(cx, cy, gmap = ground) {
   }
   return Object.values(layers);
 }
-function drawGround(v) {
+function buildGround() {
   if (gDirty.has('all')) {
     gChunks = new Map();
     const keys = new Set(Object.keys(ground).map(k => { const [c, r] = k.split(',').map(Number); return `${Math.floor(c / CHUNK)},${Math.floor(r / CHUNK)}`; }));
     for (const k of keys) { const [cx, cy] = k.split(',').map(Number); gChunks.set(k, buildChunk(cx, cy)); }
   } else for (const k of gDirty) { const [cx, cy] = k.split(',').map(Number); gChunks.set(k, buildChunk(cx, cy)); }
   gDirty.clear();
-  drawChunks(gChunks, v, ctx);
 }
 // Layer by layer across every visible chunk (not chunk by chunk), so one chunk's bank can't cover its neighbour's water.
 function drawChunks(chunks, v, c) {
@@ -3628,6 +3774,7 @@ function paintAt(p) {
     if (!hasBrush(paintType)) { if (!paintBroke) { say(`🔒 Unlock ${GROUND[paintType].name} first`, 2500); paintBroke = true; } return; }
     if (paintType === 'sand') delete ground[k]; else { ground[k] = paintType; painted++; }
     for (const [dc2, dr2] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) gDirty.add(`${Math.floor((c + dc2) / CHUNK)},${Math.floor((r + dr2) / CHUNK)}`); changed = true;
+    gRects.push({ x0: (c - 1.6) * TILE, y0: (r - 1.6) * TILE, x1: (c + 2.6) * TILE, y1: (r + 2.6) * TILE });
   }
   if (changed) {
     if (paintType === 'water' || waterTiles.length) waterTiles = Object.keys(ground).filter(k => ground[k] === 'water').map(k => { const [c, r] = k.split(',').map(Number); return { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE }; });
@@ -3927,7 +4074,13 @@ for (const el of [bookEl, jobsEl]) {
 
 // ---------- decorations ----------
 function seeded(seed) { let s = Math.floor(seed * 2147483646) + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+const STILL_DECO = new Set(['bbush', 'flowers', 'shell', 'mushrooms', 'stones', 'bush', 'ruground', 'rugrect', 'cushion', 'petbed', 'armchair', 'sofa', 'diningset', 'dresser', 'bookshelf']); // nothing on these moves
 function drawDeco(o, time, dk) {
+  if (!STILL_DECO.has(o.type)) return drawDecoNow(o, time, dk);
+  const f = DECOS[o.type]?.furn;
+  still(o, f ? furnIdx(o) : '', f ? 72 : 50, f ? 98 : 50, f ? 66 : 44, () => drawDecoNow(o, time, dk));
+}
+function drawDecoNow(o, time, dk) {
   if (DECOS[o.type]?.furn) return drawFurn(o, time, dk);
   const c = ctx, r = seeded(o.seed || 0.5), { x, y } = o;
   if (o.type === 'bbush') { // butterfly bush: a leafy mound with purple flower spikes
@@ -4015,12 +4168,12 @@ function drawFurn(o, time, dk) {
   const oval = (col, ex, ey, rx, ry) => { c.fillStyle = col; c.beginPath(); c.ellipse(ex, ey, rx, ry, 0, 0, 7); c.fill(); };
   const shadow = (rx, ry, dx = 4, dy = 5) => oval('#0003', x + dx, y + dy, rx, ry);
   switch (o.type) {
-    case 'ruground': {
+case 'ruground': {
       oval(tint(m, 0.75), x, y, 47, 47);
       c.strokeStyle = tint(m, 0.75); c.lineWidth = 1.5;
       for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; c.beginPath(); c.moveTo(x + Math.cos(a) * 46, y + Math.sin(a) * 46); c.lineTo(x + Math.cos(a) * 51, y + Math.sin(a) * 51); c.stroke(); }
       oval(m, x, y, 43, 43); oval(tint(m, 0.4), x, y, 33, 33); oval(tint(m, -0.15), x, y, 24, 24); oval(tint(m, 0.55), x, y, 13, 13); oval(m, x, y, 5, 5);
-      c.strokeStyle = tint(m, 0.55); c.lineWidth = 2; c.setLineDash([4, 4]); c.beginPath(); c.arc(x, y, 38, 0, 7); c.stroke(); c.setLineDash([]);
+      c.strokeStyle = tint(m, 0.55); c.lineWidth = 2; c.setLineDash([4, 4]); c.lineDashOffset = 0; c.beginPath(); c.arc(x, y, 38, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
       return;
     }
     case 'rugrect': {
@@ -4248,7 +4401,8 @@ function drawMud(o, time) {
   }
   c.restore();
 }
-function drawSlide(o) {
+const drawSlide = o => still(o, SLIDE.len, SLIDE.len / 2 + 64, SLIDE.w / 2 + 14, SLIDE.w / 2 + 26, () => drawSlideNow(o));
+function drawSlideNow(o) {
   const c = ctx, L = SLIDE.len, w = SLIDE.w, lo = o.x - L / 2;
   c.fillStyle = '#0003'; // shadow grows toward the high end
   c.beginPath(); c.moveTo(lo + 4, o.y - w / 2 + 6); c.lineTo(lo + L + 26, o.y - w / 2 + 22); c.lineTo(lo + L + 26, o.y + w / 2 + 22); c.lineTo(lo + 4, o.y + w / 2 + 6); c.fill();
@@ -4299,6 +4453,8 @@ function drawLamp(o, time) {
 function drawPond(o, time) {
   const c = ctx, { rx, ry } = POND;
   c.save(); c.translate(o.x, o.y);
+  sprite('pond' + rx, 0, 0, rx + 18, ry + 16, rx + 18, ry + 16, () => {
+  const c = ctx;
   c.fillStyle = '#7d766a'; c.beginPath(); c.ellipse(0, 0, rx + 13, ry + 11, 0, 0, 7); c.fill();
   for (let i = 0; i < 30; i++) {
     const a = i / 30 * Math.PI * 2;
@@ -4308,6 +4464,7 @@ function drawPond(o, time) {
   const g = c.createRadialGradient(-rx * 0.2, -ry * 0.2, 10, 0, 0, rx);
   g.addColorStop(0, '#4f9fcc'); g.addColorStop(1, '#2b6c96');
   c.fillStyle = g; c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, 7); c.fill();
+  });
   c.strokeStyle = '#ffffff38'; c.lineWidth = 2;
   for (let i = 0; i < 4; i++) {
     const k = (time * 0.15 + i / 4) % 1;
@@ -4315,15 +4472,22 @@ function drawPond(o, time) {
     c.beginPath(); c.ellipse(Math.sin(i * 2.1) * rx * 0.4, Math.cos(i * 1.7) * ry * 0.35, 10 + k * 30, (10 + k * 30) * 0.6, 0, 0, 7); c.stroke();
   }
   c.globalAlpha = 1;
+  sprite('pads' + rx, 0, 0, rx, ry, rx, ry, () => {
+  const c = ctx;
   for (const [px, py, pr, flower] of [[-0.55, -0.3, 17, true], [0.5, 0.35, 14, false], [0.15, -0.55, 11, false], [-0.2, 0.5, 12, false]]) {
     const x = px * rx, y = py * ry;
     c.fillStyle = '#4f9a3c'; c.beginPath(); c.moveTo(x, y); c.arc(x, y, pr, 0.3, Math.PI * 2 - 0.1); c.closePath(); c.fill();
     c.strokeStyle = '#3c7a2c'; c.lineWidth = 1; c.stroke();
     if (flower) { c.fillStyle = '#f5a8c8'; for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; c.beginPath(); c.ellipse(x + Math.cos(a) * 4, y + Math.sin(a) * 4, 4, 2.5, a, 0, 7); c.fill(); } c.fillStyle = '#f7d94a'; c.beginPath(); c.arc(x, y, 2.5, 0, 7); c.fill(); }
   }
+  });
   c.restore();
 }
 function drawRock(o, time = 0, dk = 0) {
+  if ((ROCKS[o.kind] || ROCKS.rock).look === 'heat') return drawRockNow(o, time, dk); // its cracks glow
+  const { rx, ry } = rockDims(o); still(o, rx, rx * 1.2 + 22, ry * 1.2 + 10, ry * 1.2 + 26, () => drawRockNow(o));
+}
+function drawRockNow(o, time = 0, dk = 0) {
   const c = ctx, R = ROCKS[o.kind] || ROCKS.rock, { rx, ry } = rockDims(o), [dark, mid, light] = R.col, rnd = seeded(o.seed || 0.37);
   c.save(); c.translate(o.x, o.y);
   const blob = (sx, sy, w, h, rot, n = 9, j = 0.12) => { // a lumpy rounded stone outline
@@ -4389,6 +4553,10 @@ function insideOf(o) {
 }
 const roofFade = (o, dt) => (o.fade = lerp(o.fade ?? 1, insideOf(o) ? 0.3 : 1, Math.min(1, dt * 5)));
 function drawLog(o, layer, a = 1) {
+  if (layer === 'roof' && a < 0.98) return drawLogNow(o, layer, a); // roof fading in or out
+  still(o, layer + `${LOG.len},${LOG.r}`, LOG.len / 2 + LOG.r * 0.5 + 8, LOG.r + 6, LOG.r + 14, () => drawLogNow(o, layer, 1));
+}
+function drawLogNow(o, layer, a = 1) {
   const c = ctx, L = LOG.len, r = LOG.r;
   c.save(); c.translate(o.x, o.y);
   if (layer === 'floor') {
@@ -4414,6 +4582,10 @@ function drawLog(o, layer, a = 1) {
   c.restore();
 }
 function drawHut(o, layer, a = 1) {
+  if (layer === 'roof' && a < 0.98) return drawHutNow(o, layer, a); // roof fading in or out
+  still(o, layer + HUT.r, HUT.r + 12, HUT.r + 6, HUT.r * 1.15 + 12, () => drawHutNow(o, layer, 1));
+}
+function drawHutNow(o, layer, a = 1) {
   const c = ctx, r = HUT.r;
   c.save(); c.translate(o.x, o.y);
   if (layer === 'floor') {
@@ -6208,15 +6380,21 @@ function finishMatch(m) {
 }
 
 let last = performance.now();
-// Slow device? Draw fewer pixels. Every 2 seconds, if most frames missed ~40fps, step the canvas resolution down (never below 1×).
-const perf = { n: 0, slow: 0, sum: 0, fps: 0 };
+// Slow device? Draw fewer pixels. Every 2 seconds, if most frames missed ~40fps, go lite and step the canvas resolution
+// down (to 1x, and on really slow devices to 0.75x).
+const perf = { n: 0, slow: 0, bad: 0, sum: 0, fps: 0 };
 function adaptRes(gap) {
-  if (gap > 150) return; // app was paused or a one-off hitch
-  perf.n++; perf.sum += gap; if (gap > 25) perf.slow++;
+  if (gap > 1000) return; // app was paused
+  if (gap > 150 && perf.n && perf.sum / perf.n < 60) return; // a one-off hitch (but not when every frame is like that)
+  perf.n++; perf.sum += gap; if (gap > 25) perf.slow++; if (gap > 45) perf.bad++;
   if (perf.sum < 2000) return;
   perf.fps = Math.round(1000 * perf.n / perf.sum);
-  if (perf.slow > perf.n * 0.6 && DPR > 1) { dprCap = Math.max(1, DPR - 0.5); resize(); }
-  perf.n = perf.slow = perf.sum = 0;
+  if (perf.slow > perf.n * 0.6) {
+    setLite();
+    const cap = DPR > 1 ? Math.max(1, DPR - 0.5) : perf.bad > perf.n * 0.6 ? 0.75 : DPR;
+    if (cap < DPR) { dprCap = cap; resize(); }
+  }
+  perf.n = perf.slow = perf.bad = perf.sum = 0;
 }
 window.__perf = perf;
 
@@ -6279,7 +6457,10 @@ function frameBody(now) {
   updateLife(dt, dk);
   { const pond = objOf('pond'); snd.ambience(dk, !!pond && inView(pond, POND.rx, v)); }
 
+  if (wild.open) { use(sel); drawHud(); requestAnimationFrame(frame); return; } // the wild covers the whole screen: don't draw the yard behind it
+
   // ----- draw (world space) -----
+  buildUntil = performance.now() + 6;
   drawYard(v);
   const pond = objOf('pond'), mud = objOf('mud'), slide = objOf('slide'), lamp = objOf('lamp'), garden = objOf('garden'), mirror = objOf('mirror');
   if (lamp && inView(lamp, LAMP_R, v)) drawLampGlow(lamp, dk);
@@ -6565,7 +6746,7 @@ function openWild() {
   if (stray) say('✨ A stray turtle is passing through the wild today… find it before it moves on', 3500); else say(wild.walkers.length ? '🌲 Something is moving out there… drag to explore · pinch to zoom' : '🌲 It\'s quiet today', 3000);
 }
 function closeWild() { wild.open = false; wildEl.hidden = true; cancelAnimationFrame(wild.raf); }
-function wildResize() { const d = Math.min(devicePixelRatio || 1, 2); wcv.width = innerWidth * d; wcv.height = innerHeight * d; wild.d = d; wClamp(); }
+function wildResize() { const d = Math.min(devicePixelRatio || 1, dprCap, 2); wcv.width = innerWidth * d; wcv.height = innerHeight * d; wild.d = d; wClamp(); }
 addEventListener('resize', () => { if (wild.open) wildResize(); });
 function wildFrame(now) {
   if (!wild.open) return;

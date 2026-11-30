@@ -1851,6 +1851,8 @@ body.visiting #paintbar,
 body.visiting #arrangebar {
   visibility: hidden;
 }
+  /* slow devices: blurring the moving yard behind every button is expensive */
+    body.lite * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   </style>
 </head>
 
