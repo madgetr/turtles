@@ -1,5 +1,6 @@
 // Pet Turtle: top-down, procedurally animated turtle you can call, feed, water, clean up after and play with.
 import * as snd from './sound.js';
+import { SEASONS, SEASONAL_ACCS, activeSeasons, drawSeasonal } from './seasonal.js';
 // play a sound for something happening at world point p (skipped when it's off screen)
 // ?lab = turtle builder debug page (js/lab.js): the game never starts and never saves
 const LAB = new URLSearchParams(location.search).has('lab');
@@ -1515,7 +1516,27 @@ const ACCS = {
   booties: { slot: 'feet', icon: '🧦', name: 'Knit booties', cost: 50 },
   boots: { slot: 'feet', icon: '🥾', name: 'Rain boots', cost: 60 },
   sneakers: { slot: 'feet', icon: '👟', name: 'Sneakers', cost: 80 },
+  // seasonal things (a.season) are only sold while that season is on, but once bought they're kept and worn all year
+  santahat: { slot: 'hat', icon: '🎅', name: 'Santa hat', cost: 60, season: 'xmas' },
+  elfhat: { slot: 'hat', icon: '🧝', name: 'Elf hat', cost: 60, season: 'xmas' },
+  antlers: { slot: 'hat', icon: '🦌', name: 'Reindeer antlers', cost: 80, season: 'xmas' },
+  rednose: { slot: 'face', icon: '🔴', name: 'Glowing red nose', cost: 40, season: 'xmas' },
+  elfears: { slot: 'face', icon: '🧝', name: 'Elf ears', cost: 50, season: 'xmas' },
+  candyscarf: { slot: 'neck', icon: '🍬', name: 'Candy cane scarf', cost: 50, season: 'xmas' },
+  wreath: { slot: 'neck', icon: '🎄', name: 'Holly wreath', cost: 60, season: 'xmas' },
+  giftbow: { slot: 'back', icon: '🎀', name: 'Gift bow', cost: 60, season: 'xmas' },
+  lights: { slot: 'back', icon: '💡', name: 'Twinkly lights', cost: 90, season: 'xmas' },
+  sack: { slot: 'back', icon: '🎁', name: 'Santa sack', cost: 100, season: 'xmas' },
+  elfshoes: { slot: 'feet', icon: '🧝', name: 'Elf shoes', cost: 60, season: 'xmas' },
+  santaboots: { slot: 'feet', icon: '🎅', name: 'Santa boots', cost: 70, season: 'xmas' },
+  ...SEASONAL_ACCS,
 };
+// { season: days left }. On a dev machine, ?holiday opens every season's shop and ?holiday=easter just that one.
+function seasonsOn() {
+  const q = isLocalDev ? new URLSearchParams(location.search).get('holiday') : null;
+  return q === null ? activeSeasons() : Object.fromEntries(Object.keys(SEASONS).filter(k => !q || k === q).map(k => [k, 0]));
+}
+const forSale = a => !a.season || a.season in seasonsOn();
 const accOn = (t, slot) => { const k = t.acc?.[slot]; return ACCS[k]?.slot === slot ? k : null; };
 const closetWorth = t => (t.closet || []).reduce((a, k) => a + (ACCS[k]?.cost || 0), 0);
 const discOn = c => (x, y, rx, ry, fill, stroke, w = 1) => { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = w; c.stroke(); } };
@@ -1523,8 +1544,30 @@ const discOn = c => (x, y, rx, ry, fill, stroke, w = 1) => { c.beginPath(); c.el
 // hat + glasses, in the head's frame (origin = head pivot, +x = snout)
 function drawHeadAccs(c, t, S, hs, time) {
   const h = accOn(t, 'hat'), f = accOn(t, 'face');
+  if (f === 'elfears') drawElfEars(c, S, hs); // tucked under the hat
   if (h) drawHat(c, h, S, hs, time);
-  if (f) drawFace(c, f, S, hs);
+  if (f && drawSeasonal(c, f, S * hs, S * hs, time)) return;
+  if (f === 'rednose') drawRedNose(c, S, hs, time);
+  else if (f && f !== 'elfears') drawFace(c, f, S, hs);
+}
+function drawElfEars(c, S, hs) {
+  const u = S * hs, L = look(G());
+  c.save(); c.lineJoin = 'round'; c.strokeStyle = L.skinDark; c.lineWidth = Math.max(0.8, u * 0.035);
+  for (const s of [-1, 1]) { // long points sweeping out and back from the cheeks
+    c.fillStyle = L.skin;
+    c.beginPath(); c.moveTo(u * 0.06, s * u * 0.24); c.quadraticCurveTo(u * 0.04, s * u * 0.44, -u * 0.24, s * u * 0.68); c.quadraticCurveTo(-u * 0.24, s * u * 0.4, -u * 0.17, s * u * 0.2); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#f2a0a0aa'; // pink inside
+    c.beginPath(); c.moveTo(u * 0.0, s * u * 0.29); c.quadraticCurveTo(-u * 0.02, s * u * 0.42, -u * 0.18, s * u * 0.56); c.quadraticCurveTo(-u * 0.17, s * u * 0.4, -u * 0.11, s * u * 0.27); c.closePath(); c.fill();
+  }
+  c.restore();
+}
+function drawRedNose(c, S, hs, time) {
+  const u = S * hs, d = discOn(c), x = u * 0.43, glow = 0.5 + 0.5 * Math.sin(time * 3);
+  c.save();
+  d(x, 0, u * 0.2, u * 0.2, `rgba(255,70,50,${0.12 + 0.14 * glow})`);
+  d(x, 0, u * 0.105, u * 0.105, '#e8262e', '#9c1218', Math.max(0.6, u * 0.025));
+  d(x + u * 0.03, -u * 0.035, u * 0.035, u * 0.028, '#ffffffc0');
+  c.restore();
 }
 function drawFace(c, kind, S, hs) {
   const u = S * hs, lw = Math.max(0.7, u * 0.03), ex = u * 0.17, ey = u * 0.2;
@@ -1558,7 +1601,9 @@ function drawNeckAcc(c, kind, base, hx, hy, ang, nw, time) {
   const at = f => [base.x + (hx - base.x) * f, base.y + (hy - base.y) * f], d = discOn(c), lw = Math.max(0.7, nw * 0.07);
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
   const place = f => { const [x, y] = at(f); c.translate(x, y); c.rotate(ang); };
-  if (kind === 'bowtie') {
+  if (SEASONAL_ACCS[kind]) {
+    place(0.55); drawSeasonal(c, kind, nw, nw, time);
+  } else if (kind === 'bowtie') {
     place(0.62); const w = nw * 0.95, h = nw * 0.42;
     c.fillStyle = '#d8344a'; c.strokeStyle = '#8e1c2c'; c.lineWidth = lw;
     for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, 0); c.lineTo(-h, s * w); c.quadraticCurveTo(0, s * w * 1.12, h, s * w); c.closePath(); c.fill(); c.stroke(); }
@@ -1571,20 +1616,31 @@ function drawNeckAcc(c, kind, base, hx, hy, ang, nw, time) {
     d(nw * 0.3, 0, nw * 0.26, nw * 0.26, '#f4c430', '#b5841a', lw);
     c.strokeStyle = '#8a5f10'; c.beginPath(); c.moveTo(nw * 0.36, -nw * 0.12); c.lineTo(nw * 0.36, nw * 0.12); c.stroke();
     d(nw * 0.24, -nw * 0.09, nw * 0.07, nw * 0.05, '#fff8');
-  } else if (kind === 'scarf') {
+  } else if (kind === 'scarf' || kind === 'candyscarf') {
+    const [wool, edge] = kind === 'candyscarf' ? ['#d8283a', '#8e1624'] : ['#3a8fd8', '#25609a'];
     const flap = Math.sin(time * 5) * nw * 0.18;
     c.save(); place(0.55); // two tails blowing out to one side and back
     for (const [w0, len, k] of [[0.3, 2.1, 0], [0.26, 1.7, 1]]) {
-      c.strokeStyle = '#3a8fd8'; c.lineWidth = nw * w0 * 2;
+      c.strokeStyle = wool; c.lineWidth = nw * w0 * 2;
       c.beginPath(); c.moveTo(0, nw * 0.45); c.quadraticCurveTo(-nw * 0.4, nw * (0.9 + k * 0.2), -nw * len * 0.6 + flap * (k ? -1 : 1), nw * (1.2 + len * 0.3)); c.stroke();
-      c.strokeStyle = '#f2f2f2'; c.lineWidth = nw * w0 * 2; c.setLineDash([nw * 0.18, nw * 0.3]);
-      c.stroke(); c.setLineDash([]);
+      c.strokeStyle = '#f2f2f2'; c.lineWidth = nw * w0 * 2; c.lineCap = 'butt'; c.setLineDash([nw * 0.18, nw * 0.3]);
+      c.stroke(); c.setLineDash([]); c.lineCap = 'round';
     }
     c.restore();
     place(0.55); const w = nw * 0.55, h = nw * 1.22;
-    c.fillStyle = '#3a8fd8'; c.strokeStyle = '#25609a'; c.lineWidth = lw;
+    c.fillStyle = wool; c.strokeStyle = edge; c.lineWidth = lw;
     c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, nw * 0.2); c.fill(); c.stroke();
     c.fillStyle = '#f2f2f2'; for (const y of [-0.3, 0.05, 0.4]) c.fillRect(-w / 2 + lw, y * nw - nw * 0.07, w - lw * 2, nw * 0.14);
+  } else if (kind === 'wreath') {
+    place(0.55); const r = nw * 0.6;
+    for (let k = 0; k < 2; k++) for (let i = 0; i <= 8; i++) { // two rows of holly leaves across the neck
+      const y = (i / 8 - 0.5) * r * 2.3;
+      c.save(); c.translate((k ? 1 : -1) * nw * 0.13, y); c.rotate((k ? 0.5 : -0.5) + (i % 2 ? 0.5 : -0.5)); d(0, 0, nw * 0.27, nw * 0.13, i % 2 ? '#2f8a3c' : '#3fa64c', '#1c5e28', lw * 0.6); c.restore();
+    }
+    for (const [x, y] of [[-0.12, -0.5], [0.12, -0.42], [0.14, 0.46], [-0.12, 0.56]]) { d(x * nw, y * nw, nw * 0.1, nw * 0.1, '#e02a3a', '#96131f', lw * 0.6); d((x + 0.03) * nw, (y - 0.03) * nw, nw * 0.03, nw * 0.03, '#fff'); }
+    c.fillStyle = '#d8283a'; c.strokeStyle = '#8e1624'; c.lineWidth = lw * 0.8; // red bow
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(nw * 0.15, 0); c.lineTo(0, s * nw * 0.36); c.lineTo(nw * 0.34, s * nw * 0.36); c.closePath(); c.fill(); c.stroke(); }
+    d(nw * 0.16, 0, nw * 0.11, nw * 0.11, '#f4c430', '#b5841a', lw * 0.6);
   } else if (kind === 'pearls') {
     place(0.55);
     for (let i = 0; i <= 8; i++) { // a string of pearls draped across the neck, bowing toward the chest
@@ -1598,7 +1654,8 @@ function drawNeckAcc(c, kind, base, hx, hy, ang, nw, time) {
 function drawBackAcc(c, kind, S, ar, time, moving) {
   const d = discOn(c), lw = Math.max(0.8, S * 0.04);
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
-  if (kind === 'backpack') {
+  if (drawSeasonal(c, kind, S, S * ar, time, moving)) ; // drawn in seasonal.js
+  else if (kind === 'backpack') {
     c.strokeStyle = '#7a4416'; c.lineWidth = S * 0.09; // straps running up to the front rim
     for (const s of [-1, 1]) { c.beginPath(); c.moveTo(0, s * S * ar * 0.28); c.quadraticCurveTo(S * 0.45, s * S * ar * 0.36, S * 0.82, s * S * ar * 0.3); c.stroke(); }
     c.fillStyle = '#00000030'; c.beginPath(); c.roundRect(-S * 0.62, -S * ar * 0.4, S * 0.78, S * ar * 0.86, S * 0.2); c.fill();
@@ -1629,6 +1686,44 @@ function drawBackAcc(c, kind, S, ar, time, moving) {
       c.restore();
     }
     for (let i = 0; i < 3; i++) { const a = time * 2 + i * 2.1, r = S * (0.95 + 0.1 * Math.sin(time * 3 + i)); d(Math.cos(a) * r * 0.8, Math.sin(a) * r * ar, S * 0.04, S * 0.04, '#fffbe0'); } // sparkles
+  } else if (kind === 'giftbow') { // the shell wrapped up like a present
+    c.lineCap = 'butt';
+    for (const [w, col] of [[0.24, '#8e1624'], [0.18, '#e0303f'], [0.035, '#ffd84a']]) {
+      c.strokeStyle = col; c.lineWidth = S * w;
+      c.beginPath(); c.moveTo(-S * 0.97, 0); c.lineTo(S * 0.97, 0); c.moveTo(0, -S * ar * 0.97); c.lineTo(0, S * ar * 0.97); c.stroke();
+    }
+    for (const a of [0.7, 2.44, 3.84, 5.58]) { // loops
+      c.save(); c.rotate(a); d(S * 0.29, 0, S * 0.27, S * 0.16, '#f04353', '#8e1624', lw); d(S * 0.3, 0, S * 0.13, S * 0.06, '#a81f2e'); c.restore();
+    }
+    d(0, 0, S * 0.14, S * 0.14, '#ffd84a', '#b5841a', lw); d(-S * 0.03, -S * 0.04, S * 0.05, S * 0.03, '#fff8');
+  } else if (kind === 'lights') { // a string of bulbs wound twice round the shell, taking turns to glow
+    const at = k => { const a = k * Math.PI * 4, r = 0.88 - 0.5 * k + Math.sin(k * 50) * 0.03; return [Math.cos(a) * r * S, Math.sin(a) * r * S * ar]; };
+    c.strokeStyle = '#1f5a2a'; c.lineWidth = Math.max(0.8, S * 0.04); c.beginPath();
+    for (let i = 0; i <= 60; i++) { const [x, y] = at(i / 60); c[i ? 'lineTo' : 'moveTo'](x, y); }
+    c.stroke();
+    const cols = [[255, 70, 70], [255, 216, 74], [80, 220, 110], [80, 170, 255], [255, 120, 220]];
+    for (let i = 0; i < 19; i++) {
+      const [x, y] = at(i / 18), col = cols[i % 5], on = 0.5 + 0.5 * Math.sin(time * 3 + i * 1.9);
+      d(x, y, S * 0.17, S * 0.17, `rgba(${col},${0.08 + 0.32 * on})`);
+      d(x, y, S * 0.075, S * 0.075, `rgb(${col.map(v => Math.round(v * (0.6 + 0.4 * on)))})`, '#0004', lw * 0.5);
+      if (on > 0.6) d(x - S * 0.02, y - S * 0.02, S * 0.025, S * 0.025, '#ffffffc0');
+    }
+  } else if (kind === 'sack') {
+    c.strokeStyle = '#7a4416'; c.lineWidth = S * 0.08; // rope up to the front rim
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(S * 0.1, s * S * ar * 0.15); c.quadraticCurveTo(S * 0.5, s * S * ar * 0.34, S * 0.84, s * S * ar * 0.28); c.stroke(); }
+    d(-S * 0.26, S * ar * 0.07, S * 0.62, S * ar * 0.66, '#00000030');
+    for (const [x, y, a, col, rib] of [[0.26, -0.3, 0.3, '#3f9be0', '#fff'], [0.28, 0.28, -0.4, '#3fa64c', '#ffd84a']]) { // presents poking out of the top
+      c.save(); c.translate(x * S, y * S * ar); c.rotate(a); c.fillStyle = col; c.strokeStyle = '#0005'; c.lineWidth = lw * 0.7;
+      c.beginPath(); c.rect(-S * 0.17, -S * 0.17, S * 0.34, S * 0.34); c.fill(); c.stroke();
+      c.fillStyle = rib; c.fillRect(-S * 0.17, -S * 0.03, S * 0.34, S * 0.06); c.fillRect(-S * 0.03, -S * 0.17, S * 0.06, S * 0.34); c.restore();
+    }
+    c.lineCap = 'butt'; c.strokeStyle = '#ffffff'; c.lineWidth = S * 0.1; c.beginPath(); c.moveTo(S * 0.1, -S * 0.04); c.lineTo(S * 0.46, -S * 0.04); c.arc(S * 0.46, S * 0.06, S * 0.1, -Math.PI / 2, Math.PI / 2); c.stroke(); // candy cane
+    c.strokeStyle = '#e02a3a'; c.setLineDash([S * 0.07, S * 0.07]); c.stroke(); c.setLineDash([]); c.lineCap = 'round';
+    d(-S * 0.32, 0, S * 0.6, S * ar * 0.64, '#c8283a', '#7e1422', lw);
+    c.strokeStyle = '#a01c2c'; c.lineWidth = lw; // gathers running up to the opening
+    for (const y of [-0.42, -0.15, 0.15, 0.42]) { c.beginPath(); c.moveTo(S * 0.12, y * S * ar * 0.7); c.quadraticCurveTo(-S * 0.1, y * S * ar * 0.95, -S * 0.5, y * S * ar); c.stroke(); }
+    d(-S * 0.5, -S * ar * 0.25, S * 0.16, S * ar * 0.1, '#ffffff2e');
+    for (let i = 0; i <= 6; i++) { const y = (i / 6 - 0.5) * 0.9; d(S * (0.16 - y * y * 0.35), y * S * ar, S * 0.11, S * 0.11, '#fbf8f0', '#d8d2c4', lw * 0.5); } // fluffy rim
   }
   c.restore();
 }
@@ -1636,7 +1731,8 @@ function drawBackAcc(c, kind, S, ar, time, moving) {
 function drawBoot(c, kind, fx, fy, fr, out, lift) {
   const d = discOn(c), lw = Math.max(0.7, fr * 0.14);
   c.save(); c.translate(fx, fy); c.rotate(out); c.lineCap = 'round';
-  if (kind === 'booties') {
+  if (drawSeasonal(c, kind, fr)) ; // drawn in seasonal.js
+  else if (kind === 'booties') {
     d(fr * 0.1, 0, fr * 1.12, fr * 1.02, '#f3a6c8', '#c0698f', lw);
     c.strokeStyle = '#e48ab2'; c.lineWidth = lw * 0.8; // knit rows
     for (const x of [-0.25, 0.25, 0.7]) { c.beginPath(); c.moveTo(x * fr, -fr * 0.85); c.quadraticCurveTo(x * fr + fr * 0.2, 0, x * fr, fr * 0.85); c.stroke(); }
@@ -1652,6 +1748,21 @@ function drawBoot(c, kind, fx, fy, fr, out, lift) {
     c.strokeStyle = '#e04848'; c.lineWidth = fr * 0.26; c.beginPath(); c.moveTo(-fr * 0.6, fr * 0.55); c.quadraticCurveTo(fr * 0.2, fr * 0.1, fr * 0.8, fr * 0.65); c.stroke(); // stripe
     c.strokeStyle = '#4a5060'; c.lineWidth = lw * 0.8; // laces
     for (const x of [-0.2, 0.2, 0.55]) { c.beginPath(); c.moveTo(x * fr, -fr * 0.3); c.lineTo(x * fr + fr * 0.15, fr * 0.2); c.stroke(); }
+  } else if (kind === 'santaboots') {
+    d(fr * 0.2, 0, fr * 1.22, fr * 1.02, '#26262c', '#0c0c10', lw);
+    d(fr * 0.85, -fr * 0.3, fr * 0.28, fr * 0.13, '#ffffff60'); // polished toe
+    c.fillStyle = '#f4c430'; c.beginPath(); c.roundRect(fr * 0.22, -fr * 0.28, fr * 0.4, fr * 0.56, fr * 0.08); c.fill(); // buckle
+    c.fillStyle = '#26262c'; c.fillRect(fr * 0.34, -fr * 0.14, fr * 0.16, fr * 0.28);
+    for (let i = 0; i < 6; i++) { const a = Math.PI * (0.66 + 0.68 * i / 5); d(fr * 0.12 + Math.cos(a) * fr * 0.92, Math.sin(a) * fr * 0.92, fr * 0.34, fr * 0.34, '#ffffff', '#dcdce2', lw * 0.4); } // fur cuff
+  } else if (kind === 'elfshoes') {
+    c.fillStyle = '#2f9a44'; c.strokeStyle = '#1a5e28'; c.lineWidth = lw; // long toe curling round to one side
+    c.beginPath(); c.moveTo(-fr * 0.9, -fr * 0.55); c.quadraticCurveTo(fr * 0.3, -fr * 1.3, fr * 1.1, -fr * 0.5); c.quadraticCurveTo(fr * 2.1, fr * 0.1, fr * 1.6, fr * 0.8); c.quadraticCurveTo(fr * 1.5, fr * 0.2, fr * 1.0, fr * 0.55); c.quadraticCurveTo(fr * 0.2, fr * 1.25, -fr * 0.9, fr * 0.55); c.closePath(); c.fill(); c.stroke();
+    d(fr * 0.4, -fr * 0.4, fr * 0.3, fr * 0.14, '#ffffff40');
+    d(fr * 1.55, fr * 0.8, fr * 0.26, fr * 0.26, '#f4c430', '#b5841a', lw * 0.7); // bell
+    c.fillStyle = '#e0303f'; c.strokeStyle = '#8e1624'; c.lineWidth = lw * 0.7; // pointy red collar
+    c.beginPath(); c.moveTo(-fr * 0.95, -fr * 0.7);
+    for (let i = 0; i < 4; i++) { const y = -0.7 + i * 0.35; c.lineTo(fr * (i % 3 ? 0.1 : -0.05), fr * (y + 0.175)); c.lineTo(-fr * 0.4, fr * (y + 0.35)); }
+    c.lineTo(-fr * 0.95, fr * 0.7); c.closePath(); c.fill(); c.stroke();
   }
   if (lift > 0) d(-fr * 0.1, 0, fr * 1.2, fr * 1.0, `rgba(255,255,255,${lift * 0.15})`); // catches the light while lifted
   c.restore();
@@ -1662,7 +1773,8 @@ function drawHat(c, kind, S, hs, time = 0) {
   const disc = (x, y, rx, ry, fill, stroke, w = 0.03) => { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fillStyle = fill; c.fill(); if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw(w); c.stroke(); } };
   c.save(); c.translate(-u * 0.06, 0); c.lineCap = 'round'; c.lineJoin = 'round';
   disc(u * 0.03, u * 0.04, u * 0.3, u * 0.3, '#00000026'); // soft shadow on the head
-  if (kind === 'top') {
+  if (drawSeasonal(c, kind, u, u, time)) ; // drawn in seasonal.js
+  else if (kind === 'top') {
     disc(0, 0, u * 0.3, u * 0.3, '#2b2b33', '#141418');
     disc(0, 0, u * 0.19, u * 0.19, '#c8384a'); // band peeking out round the crown
     disc(0, 0, u * 0.16, u * 0.16, '#3a3a45', '#141418');
@@ -1726,6 +1838,38 @@ function drawHat(c, kind, S, hs, time = 0) {
     const gems = ['#e8384a', '#3fa0f0', '#4cd07a'];
     for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; disc(Math.cos(a) * r * 0.86, Math.sin(a) * r * 0.86, u * 0.04, u * 0.04, gems[i % 3]); }
     const sh = (time * 0.6) % 3; if (sh < 1) disc(Math.cos(sh * 6.28) * r * 1.3, Math.sin(sh * 6.28) * r * 1.3, u * 0.05, u * 0.05, '#fffbe6'); // twinkle running round the points
+  } else if (kind === 'santahat') {
+    const px = -u * 0.5, py = u * 0.2 + Math.sin(time * 2.4) * u * 0.04; // the floppy end hangs back to one side
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; disc(Math.cos(a) * u * 0.26, Math.sin(a) * u * 0.26, u * 0.085, u * 0.085, '#fbfaf6', '#d8d6d0', 0.02); } // fur trim
+    disc(0, 0, u * 0.26, u * 0.26, '#fbfaf6');
+    c.fillStyle = '#d8283a'; c.strokeStyle = '#8e1624'; c.lineWidth = lw(0.03);
+    c.beginPath(); c.moveTo(u * 0.1, -u * 0.19); c.quadraticCurveTo(-u * 0.22, -u * 0.24, px, py - u * 0.05); c.lineTo(px, py + u * 0.05); c.quadraticCurveTo(-u * 0.16, u * 0.26, u * 0.1, u * 0.19); c.arc(0, 0, u * 0.215, 1.1, -1.1, true); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#a81c2c'; c.lineWidth = lw(0.025); // folds
+    c.beginPath(); c.moveTo(u * 0.06, -u * 0.06); c.quadraticCurveTo(-u * 0.16, -u * 0.08, -u * 0.36, py - u * 0.06); c.moveTo(u * 0.02, u * 0.1); c.quadraticCurveTo(-u * 0.12, u * 0.14, -u * 0.3, py); c.stroke();
+    disc(u * 0.07, -u * 0.08, u * 0.06, u * 0.035, '#ffffff30');
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; disc(px + Math.cos(a) * u * 0.05, py + Math.sin(a) * u * 0.05, u * 0.05, u * 0.05, '#fff', '#d8d6d0', 0.015); } // pompom
+    disc(px, py, u * 0.075, u * 0.075, '#fff');
+  } else if (kind === 'elfhat') {
+    const px = -u * 0.5, py = -u * 0.16 + Math.sin(time * 2.4) * u * 0.04;
+    c.beginPath(); // zigzag red collar
+    for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2, r = (i % 2 ? 0.27 : 0.36) * u; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    c.closePath(); c.fillStyle = '#e0303f'; c.fill(); c.strokeStyle = '#8e1624'; c.lineWidth = lw(0.025); c.stroke();
+    c.fillStyle = '#2f9a44'; c.strokeStyle = '#1a5e28'; c.lineWidth = lw(0.03);
+    c.beginPath(); c.moveTo(u * 0.1, u * 0.21); c.quadraticCurveTo(-u * 0.24, u * 0.24, px, py + u * 0.03); c.lineTo(px, py - u * 0.03); c.quadraticCurveTo(-u * 0.16, -u * 0.27, u * 0.1, -u * 0.21); c.arc(0, 0, u * 0.235, -1.1, 1.1); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#8be06a'; c.lineWidth = lw(0.045); // stripes
+    c.beginPath(); c.moveTo(-u * 0.04, -u * 0.18); c.quadraticCurveTo(u * 0.04, 0, -u * 0.04, u * 0.17); c.moveTo(-u * 0.22, -u * 0.17); c.quadraticCurveTo(-u * 0.15, -u * 0.03, -u * 0.21, u * 0.09); c.stroke();
+    disc(px, py, u * 0.07, u * 0.07, '#f4c430', '#b5841a', 0.025); // bell
+    disc(px - u * 0.02, py - u * 0.02, u * 0.02, u * 0.02, '#fff9');
+  } else if (kind === 'antlers') {
+    c.strokeStyle = '#c8384a'; c.lineWidth = lw(0.08); c.beginPath(); c.moveTo(0, -u * 0.25); c.quadraticCurveTo(u * 0.06, 0, 0, u * 0.25); c.stroke(); // headband
+    const ant = new Path2D();
+    for (const s of [-1, 1]) for (const [x1, y1, x2, y2, x3, y3] of [
+      [0.02, 0.14, -0.02, 0.42, -0.26, 0.74], // beam, sweeping out and back
+      [-0.01, 0.32, 0.12, 0.38, 0.17, 0.52], [-0.06, 0.46, 0.02, 0.56, 0.02, 0.7], [-0.14, 0.58, -0.3, 0.56, -0.38, 0.6], // tines
+    ]) { ant.moveTo(x1 * u, s * y1 * u); ant.quadraticCurveTo(x2 * u, s * y2 * u, x3 * u, s * y3 * u); }
+    c.strokeStyle = '#5a3416'; c.lineWidth = lw(0.125); c.stroke(ant);
+    c.strokeStyle = '#a8713c'; c.lineWidth = lw(0.075); c.stroke(ant);
+    for (const s of [-1, 1]) { disc(u * 0.02, s * u * 0.15, u * 0.08, u * 0.08, '#8a5a2c', '#5a3416'); disc(u * 0.03, s * u * 0.14, u * 0.03, u * 0.03, '#f4c430'); }
   } else if (kind === 'flowers') {
     const r = u * 0.24;
     c.beginPath(); c.arc(0, 0, r, 0, 7); c.strokeStyle = '#5f9e3a'; c.lineWidth = lw(0.05); c.stroke(); // vine
@@ -4748,10 +4892,13 @@ function openDress(t, slot = dressSlot) {
   dressEl.querySelector('.stars').textContent = `⭐ ${stars} · ${mine.length ? `${t.name} owns ${mine.length} thing${mine.length > 1 ? 's' : ''}` : 'Everything bought here is just for ' + t.name}`;
   dressEl.querySelector('.tabs').innerHTML = Object.entries(ACC_SLOTS).map(([k, [ic, name]]) =>
     `<button class="tab ${k === slot ? 'on' : ''}" data-slot="${k}">${accOn(t, k) ? ACCS[accOn(t, k)].icon : ic}<span>${name}</span></button>`).join('');
-  dressEl.querySelector('.list').innerHTML = `<button class="item ${worn ? '' : 'on'}" data-k=""><span class="ic">🚫</span><b>Nothing</b><small>${worn ? 'Take it off' : 'Wearing'}</small></button>`
-    + Object.entries(ACCS).filter(([, a]) => a.slot === slot).map(([k, a]) => {
+  const now = seasonsOn(), inSeason = a => a.season in now;
+  dressEl.querySelector('.list').innerHTML = Object.entries(now).map(([k, left]) =>
+    `<div class="note" style="background:${SEASONS[k].color}">${SEASONS[k].icon} ${SEASONS[k].name} shop: ${left > 1 ? `${left} days left` : left ? 'last day' : 'dev preview'}. Yours to keep all year!</div>`).join('')
+    + `<button class="item ${worn ? '' : 'on'}" data-k=""><span class="ic">🚫</span><b>Nothing</b><small>${worn ? 'Take it off' : 'Wearing'}</small></button>`
+    + Object.entries(ACCS).filter(([k, a]) => a.slot === slot && (forSale(a) || mine.includes(k))).sort(([, a], [, b]) => inSeason(b) - inSeason(a)).map(([k, a]) => {
       const owned = mine.includes(k), on = worn === k;
-      return `<button class="item ${on ? 'on' : ''} ${owned ? '' : 'locked'}" data-k="${k}" ${!owned && stars < a.cost ? 'disabled' : ''}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${on ? 'Wearing' : owned ? 'Put on' : `⭐ ${a.cost}`}</small></button>`;
+      return `<button class="item ${on ? 'on' : ''} ${owned ? '' : 'locked'}" data-k="${k}" ${a.season && !on ? `style="background:${SEASONS[a.season].tint}"` : ''} ${!owned && stars < a.cost ? 'disabled' : ''}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${on ? 'Wearing' : owned ? 'Put on' : `⭐ ${a.cost}`}</small></button>`;
     }).join('');
   dressEl.hidden = false;
 }
@@ -4761,6 +4908,7 @@ dressEl.querySelector('.list').addEventListener('click', e => {
   if (!b || b.disabled || !t) return;
   const k = b.dataset.k, a = ACCS[k];
   if (a && !t.closet.includes(k)) {
+    if (!forSale(a)) return openDress(t); // left open past midnight on the season's last day
     if (stars < a.cost) return;
     stars -= a.cost; t.closet.push(k); snd.play('buy'); buzz([20, 40, 20]); renderPills();
   }
