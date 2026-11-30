@@ -4528,7 +4528,7 @@ const hint = document.getElementById('hint');
 let hintT;
 function say(text, ms = 1800) { hint.textContent = text; hint.classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => hint.classList.remove('show'), ms); }
 
-const yardTools = document.querySelector('#tools .yard'), oneTools = document.querySelector('#tools .one'), vetBtn = oneTools.querySelector('[data-act=vet]');
+const yardTools = document.querySelector('#tools .yard'), oneTools = document.querySelector('#tools .one'), vetBtn = oneTools.querySelector('[data-act=vet]'), dressBtn = oneTools.querySelector('[data-act=dress]');
 const setMode = m => { // walk = no tool in hand: taps on the ground call the picked turtle
   mode = m;
   yardTools.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.mode === m));
@@ -4542,6 +4542,8 @@ function syncTools() { // every frame: the toolbar follows whether a turtle is p
     setMode('walk');
   }
   if (!picked) return;
+  const mine = canDress(sel); // not a friend's visiting turtle
+  if (dressBtn.hidden === mine) dressBtn.hidden = !mine;
   const sick = own(sel) && sel.st.health < SICK;
   if (vetBtn.hidden === sick) vetBtn.hidden = !sick;
   if (!sick) return;
@@ -4567,10 +4569,10 @@ function dropFood(p) {
   buzz(8);
 }
 const turtleActs = {
-  call: () => { const p = { x: cam.x, y: cam.y }; keepInYard(p); emit(p.x, p.y, 'tap'); say(`Come here, ${sel.name}!`); callTo(p); }, // to the middle of the view; tapping the ground calls them there instead,
   pet: () => pet(sel),
   bath: () => (needsWash(sel) ? wash(sel) : say(`${sel.name} is already clean ✨`)),
   stats: () => openStats(),
+  dress: () => { dressPick = {}; openDress(sel); },
   vet: vetTap,
   deselect: () => deselect(),
 };
@@ -4849,14 +4851,14 @@ function tap(p) {
   if (p.x < 0 || p.y < 0 || p.x > YW || p.y > YH) { if (picked) deselect(); return; }
   const hitT = turtles.filter(t => t.releasing === undefined && dist(p, t) < t.S * 1.2 + 8 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
   if (hitT && mode === 'clean' && needsWash(hitT)) return wash(hitT);
-  if (hitT && hitT === sel && picked && turtles.length > 1) return deselect(); // tap the picked turtle again to let go
-  if (hitT) return pet(hitT);
+  if (hitT && mode !== 'clean' && hitT === sel && picked && turtles.length > 1) return deselect(); // tap the picked turtle again to let go
+  if (hitT && mode !== 'clean') return pet(hitT); // Clean never picks anyone: the tap goes to the mess under them
   if (mode === 'walk' && !isPicked()) say('Tap a turtle to pick it, then tap to call it');
   else if (mode === 'walk') callTo(p);
   else if (mode === 'food') dropFood(p);
   else if (mode === 'clean') {
     const hit = poops.filter(q => dist(q, p) < Math.max(26, 30 / cam.z));
-    if (!hit.length) return say(poops.length ? 'Tap right on a mess' : 'All clean! ✨');
+    if (!hit.length) return say(hitT ? `${hitT.name} is already clean ✨` : poops.length ? 'Tap right on a mess' : 'All clean! ✨');
     poops = poops.filter(q => !hit.includes(q));
     hit.forEach(q => emit(q.x, q.y, 'sparkle', 6));
     earn(2 * hit.length, hit[0].x, hit[0].y - 14); job('scoop', null, hit.length); snd.play('scoop');
@@ -4873,7 +4875,7 @@ function tap(p) {
 
 function select(t) {
   if (t === sel && picked) return;
-  sel = t; picked = true; say(`${t.name} picked 🐢`);
+  sel = t; picked = true; say(`${t.name} picked 🐢 Tap ground to call`, 2200);
 }
 function deselect() {
   picked = false; sel.userTarget = null;
