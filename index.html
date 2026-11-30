@@ -85,8 +85,54 @@
       background: linear-gradient(#0000, #000a);
     }
 
-    #tools .set { /* yard = nobody picked, one = a turtle is picked */
+    #tools .yard { /* always there */
       display: contents;
+    }
+
+    #tools .one { /* floats above the yard buttons while a turtle is picked; out of flow, so the camera doesn't move */
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 100%;
+      width: fit-content; /* hugs its buttons, so it stays centered with or without the vet kit */
+      max-width: calc(100% - 20px);
+      margin: 0 auto -4px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 18px;
+      background: #0009;
+      backdrop-filter: blur(6px);
+    }
+
+    #tools .one .who {
+      flex: 0 1 auto;
+      min-width: 0; /* the name gives way before the buttons do */
+      max-width: 72px;
+      padding: 0 2px 0 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #fff;
+      font-size: 13px;
+    }
+
+    #tools .one button {
+      flex: 0 1 auto;
+      width: 70px;
+      min-width: max-content;
+      padding: 4px 3px 3px;
+      border-radius: 14px;
+      font-size: 18px;
+      backdrop-filter: none;
+    }
+
+    #tools .one button[data-act="deselect"] {
+      flex: 0 0 32px;
+      align-self: stretch;
+      font-size: 15px;
+      background: none;
     }
 
     #tools [hidden] {
@@ -125,13 +171,10 @@
       letter-spacing: .03em;
     }
 
-    #tools .one span {
-      letter-spacing: -.02em;
-    }
-
-    #tools button[data-act="vet"] span {
+    #tools .one button span {
       font-size: 10px;
       line-height: 12px;
+      letter-spacing: -.02em;
     }
 
     #tools button.on {
@@ -145,10 +188,12 @@
     }
 
     #stage {
-      position: fixed;
-      left: 50%;
+      position: fixed; /* centered in the gap between the stars and the 🖌️ ✏️ ☰ buttons (measured in game.js) */
+      left: var(--stars-end, 84px);
+      right: var(--btns-start, 134px);
+      width: fit-content;
+      margin: 0 auto;
       top: calc(env(safe-area-inset-top) + 38px);
-      transform: translateX(-50%);
       color: #fff;
       font-size: 13px;
       font-weight: 600;
@@ -156,7 +201,8 @@
       white-space: nowrap;
       padding: 4px 10px;
       cursor: pointer;
-      max-width: calc(100vw - 210px); /* clear of the stars on the left and the ✏️ ☰ buttons on the right */
+      max-width: calc(100vw - var(--stars-end, 84px) - var(--btns-start, 134px));
+      box-sizing: border-box;
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -247,14 +293,15 @@
   gap: 6px;
 }
 
+#paint-btn,
 #arrange-btn,
 #menu-pill {
   position: relative;
-  min-width: 40px;
+  width: 38px;
   min-height: 34px;
   border: 0;
   border-radius: 14px;
-  padding: 5px 10px;
+  padding: 5px 0;
   background: #0006;
   color: #fff;
   font-size: 14px;
@@ -263,11 +310,13 @@
   -webkit-backdrop-filter: blur(6px);
 }
 
+#paint-btn.on,
 #arrange-btn.on {
   background: #fffd;
   box-shadow: 0 0 0 3px #b8f08c;
 }
 
+#paint-btn:active,
 #arrange-btn:active,
 #menu-pill:active {
   transform: scale(.95);
@@ -569,6 +618,22 @@
       font-size: 12px;
     }
 
+    #backup .code {
+      font: 700 15px/1.4 ui-monospace, monospace;
+      background: #fff;
+      border: 2px solid #d9d0b4;
+      border-radius: 12px;
+      padding: 8px;
+      text-align: center;
+      overflow-wrap: anywhere;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #backup .grp small .warn {
+      font-size: inherit;
+    }
+
     #backup .row2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -693,7 +758,7 @@
       position: fixed;
       left: 50%;
       transform: translateX(-50%);
-      bottom: calc(env(safe-area-inset-bottom) + 92px);
+      bottom: calc(env(safe-area-inset-bottom) + 92px + var(--turtle-row, 0px));
       display: flex;
       gap: 6px;
       padding: 5px;
@@ -1537,7 +1602,7 @@
     #hint {
       position: fixed;
       left: 50%;
-      bottom: calc(env(safe-area-inset-bottom) + 146px);
+      bottom: calc(env(safe-area-inset-bottom) + 146px + var(--turtle-row, 0px));
       transform: translateX(-50%);
       background: #000a;
       color: #fff;
@@ -1550,6 +1615,7 @@
       pointer-events: none;
     }
 
+    body.turtle-picked { --turtle-row: 52px; } /* make room for the row of turtle buttons */
     #hint.show {
       opacity: 1;
     }
@@ -1874,6 +1940,7 @@ body.visiting #arrangebar {
   <button id="stars">⭐ 0</button>
   <div id="menu-wrap">
   <div id="top-btns">
+    <button id="paint-btn" type="button" aria-label="Paint the ground" aria-pressed="false" title="Paint the ground">🖌️</button>
     <button id="arrange-btn" type="button" aria-label="Arrange yard" aria-pressed="false" title="Arrange yard">✏️</button>
     <button id="menu-pill" type="button" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="pill-drawer">☰</button>
   </div>
@@ -1890,15 +1957,16 @@ body.visiting #arrangebar {
     <div class="card">
       <h2>💾 Save &amp; load</h2>
       <div class="sub">Back up your whole game: every yard, turtle, star and find</div>
+      <div class="grp cloud"></div>
       <div class="grp"><b>Save</b><small>Copy the save code and keep it somewhere safe (a note, an email, a message to
           yourself), or download it as a file.</small>
         <textarea class="out" readonly></textarea>
         <div class="row2"><button class="act copy">📋 Copy save code</button><button class="act dl">💾 Download
             file</button></div>
       </div>
-      <div class="grp"><b>Load</b><small>Paste a save code, or open a backup file. This replaces the game on this
+      <div class="grp"><b>Load</b><small>Paste a save code or cloud code, or open a backup file. This replaces the game on this
           device.</small>
-        <textarea class="in" placeholder="Paste a save code here"></textarea>
+        <textarea class="in" placeholder="Paste a save code or cloud code here"></textarea>
         <div class="row2"><button class="act file">📂 Open file</button><button class="act go load">⬆️ Load
             code</button></div>
         <input type="file" class="pick" accept=".txt,.json,text/plain,application/json" hidden>
@@ -2048,20 +2116,19 @@ body.visiting #arrangebar {
     </div>
   </div>
   <div id="tools">
-    <div class="set yard">
+    <div class="yard">
       <button data-act="list">🐢<span>Turtles</span></button>
       <button data-mode="food">🥬<span>Feed</span></button>
       <button data-act="water">💧<span>Water</span></button>
       <button data-mode="clean">🧹<span>Clean</span></button>
       <button data-mode="play">🎾<span>Play</span></button>
     </div>
-    <div class="set one" hidden>
-      <button data-act="pet">🤚<span>Pet</span></button>
-      <button data-act="bath">🛁<span>Bath</span></button>
+    <div class="one" hidden>
+      <b class="who"></b>
       <button data-act="stats">📊<span>Stats</span></button>
       <button data-act="dress">👕<span>Dress up</span></button>
       <button data-act="vet" hidden>💊<span></span></button>
-      <button data-act="deselect">✖️<span>Deselect</span></button>
+      <button data-act="deselect" aria-label="Deselect">✖️</button>
     </div>
   </div>
   <script type="module" src="js/game.js"></script>
@@ -2093,7 +2160,7 @@ body.visiting #arrangebar {
     toggle.classList.toggle('has-ready', hasAlert);
   }
 
-  document.getElementById('arrange-btn').addEventListener('click', () => setOpen(false));
+  for (const id of ['paint-btn', 'arrange-btn']) document.getElementById(id).addEventListener('click', () => setOpen(false));
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
     setOpen(drawer.hidden);

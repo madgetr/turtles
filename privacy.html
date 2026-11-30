@@ -17,15 +17,26 @@
 </head>
 <body>
 <h1>🐢 Turtle Yard – Privacy Policy</h1>
-<p class="updated">Last updated: November 29, 2026</p>
+<p class="updated">Last updated: November 30, 2026</p>
 
 <p>Turtle Yard is a pet turtle game for kids and families. We built it to be safe for children:
 <b>it does not ask for, keep or sell any personal information.</b></p>
 
 <h2>What the game stores</h2>
-<p>Your turtles, yards, stars and collection are saved <b>only on your own device</b>, using the device's local storage.
+<p>Your turtles, yards, stars and collection are saved <b>on your own device</b>, using the device's local storage.
 This information stays on the device and we cannot see it, except for the parts a player chooses to show a friend (see <a href="#friends">Visiting friends</a>).
-Deleting the app (or clearing the browser's data for the web version) deletes it.</p>
+If a player turns on <a href="#cloud">Cloud save</a>, an encrypted copy that we cannot read is also kept online.
+Deleting the app (or clearing the browser's data for the web version) deletes the copy on the device. The device's own backup service (such as Google's, if it is turned on) may keep its own copy.</p>
+
+<h2 id="cloud">Cloud save (optional)</h2>
+<p>Cloud save is off until a player turns it on. It keeps a copy of the game online so it isn't lost with the device.</p>
+<ul>
+  <li><b>What is sent:</b> the saved game, encrypted on the device, and a random-looking address worked out from a secret code the game makes. The code itself is never sent, so we cannot read the save. It is not linked to who the player is.</li>
+  <li><b>What the server keeps</b> (on Cloudflare): the encrypted save, up to 5 older copies of it, when each was saved, and how many times it was saved that day.</li>
+  <li><b>How long:</b> until 365 days after the last save, or until the player taps <b>Delete cloud save</b> (💾 Save &amp; load), which deletes all the copies right away. Turning cloud save off stops saving, but leaves the copy there until then.</li>
+  <li><b>The code is the only key:</b> anyone who has it can open, replace or delete the save, and we cannot recover a lost code.</li>
+  <li><b>Network data:</b> the server sees the device's IP address with each request. It is used only to limit how often one address can ask, and we do not store it.</li>
+</ul>
 
 <h2 id="friends">Visiting friends (optional)</h2>
 <p>Players can visit each other's yards, give turtles to friends, and send each friend one care package a day (a surprise box of stars and sometimes a collectable), and mail friends some of their in-game stars.
@@ -52,16 +63,16 @@ Nothing is shared unless a player uses this, and every visit needs a "yes" from 
   <li>No chat or messages between players, and no contact with strangers: someone new can only visit when the host says yes. After that you are friends, and friends can drop by to look around any time both games are open (you can turn this off so they knock first).</li>
   <li>No access to the camera, microphone, location, contacts or photos.</li>
 </ul>
-<p>Names that players type for their turtles and yards stay on their device.</p>
+<p>Names that players type for their turtles and yards stay on their device, except when shown to a friend in a visit or gift, or inside an encrypted cloud save we cannot read.</p>
 
 <h2>Permissions</h2>
 <p>The Android app asks for no special permissions. It uses vibration for small haptic effects, and the standard internet
-permission that Android web-based apps include. The internet is only used for the optional <a href="#friends">Visiting friends</a> feature.</p>
+permission that Android web-based apps include. The internet is only used for the optional <a href="#friends">Visiting friends</a> and <a href="#cloud">Cloud save</a> features.</p>
 
 <h2>Children</h2>
 <p>Turtle Yard is designed for children and families and complies with the Google Play Families Policy.
-We do not keep any information that identifies a player. The only stored data is the random friend codes, care packages and star gifts described above, which are deleted automatically. Parents can remove friends
-inside the game (👫 Friends, then ✕), or simply not use the Friends feature.</p>
+We do not keep any information that identifies a player. The only stored data is the random friend codes, care packages, star gifts and encrypted cloud saves described above, which are deleted automatically. Parents can remove friends
+inside the game (👫 Friends, then ✕), delete a cloud save (💾 Save &amp; load, then Delete cloud save), or simply not use these features.</p>
 
 <h2>Changes</h2>
 <p>If this policy ever changes, the new version will be posted on this page with a new date.</p>

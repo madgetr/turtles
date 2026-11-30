@@ -1,4 +1,4 @@
-# Turtle Yard relay (Cloudflare Worker + one Durable Object). Deploy steps: see README.md.
+# Turtle Yard relay (Cloudflare Worker + Durable Objects: one hub, and a small one per cloud save). Deploy steps: see README.md.
 name = "turtle-yard-relay"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -14,3 +14,17 @@ class_name = "Hub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Hub"]
+
+# cloud saves
+[[durable_objects.bindings]]
+name = "SAVES"
+class_name = "SaveSlot"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SaveSlot"]
+
+[[ratelimits]] # requests to /save per IP address
+name = "SAVE_LIMIT"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }

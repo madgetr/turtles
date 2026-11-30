@@ -55,7 +55,7 @@ A mystery gift and three little jobs wait for you each day. Miss a day? No probl
 • No ads
 • No in-app purchases
 • No accounts or sign-ins
-• Your game stays on your device. Visit friends' yards (new friends only join when you say yes), with no chat
+• Your game stays on your device, with an optional encrypted cloud save. Visit friends' yards (new friends only join when you say yes), with no chat
 • Turtles can't die while you're away
 
 Gentle sounds, cozy day and night, and a yard that keeps growing with you. Start your turtle family today!
@@ -74,6 +74,7 @@ Gentle sounds, cozy day and night, and a yard that keeps growing with you. Start
   - Device or other IDs: collected, **not shared**, **not** processed ephemerally (care packages keep friend-code lists up to 90 days and mailbox entries up to 7 days; star gifts not picked up by then go back to the sender for up to 90 more, and gift ids are kept 90 days), **optional** (only if you use Friends), purpose **App functionality**.
   - Other user-generated content: collected, **not shared** (transfers a player starts to another player don't count as sharing), **processed ephemerally**, **optional**, purpose **App functionality**.
   - Encrypted in transit: **Yes** (wss://). Deletion: stored data is deleted automatically (packages after 7 days, friend lists after 90 days without playing). No accounts.
+  - Cloud save (optional): the save is end-to-end encrypted with a key we never have. Check Google's current form: end-to-end encrypted data has not had to be declared as collected. Saves are deleted after 365 days without an update, or at once with **Delete cloud save** in the game.
 - **Government apps / financial features / health**: No.
 - **News app**: No.
 

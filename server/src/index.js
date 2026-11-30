@@ -22,6 +22,10 @@
 // Mail arrives as { t: 'mail', items: [{ mid, kind: 'package' | 'thanks' | 'friendreq' | 'stars' | 'starsback', from, at, n }] } on hello and as it's sent.
 // Nothing here is chat: the server only carries what the game sends (yard snapshots, turtle moves, gifts).
 
+// Cloud saves (POST /save) are separate: see saves.js.
+import { handleSave } from './saves.js';
+export { SaveSlot } from './saves.js';
+
 const CODE_TTL = 10 * 60e3;
 const MAX_FRIENDS = 40;
 const MAX_MSG = 900_000; // Workers allow 1 MiB per WebSocket message
@@ -39,11 +43,12 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === '/') return new Response('Turtle Yard relay 🐢', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-    if (url.pathname !== '/ws') return new Response('Not found', { status: 404 });
-    if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
+    if (url.pathname !== '/ws' && url.pathname !== '/save') return new Response('Not found', { status: 404 });
+    if (url.pathname === '/ws' && req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     const origin = req.headers.get('Origin') || '';
     const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
     if (!allowed.includes(origin)) return new Response('Origin not allowed', { status: 403 });
+    if (url.pathname === '/save') return handleSave(req, env, origin);
     if (!ID_RE.test(url.searchParams.get('id') || '')) return new Response('Bad id', { status: 400 });
     const hub = env.HUB.get(env.HUB.idFromName('hub'));
     return hub.fetch(req);

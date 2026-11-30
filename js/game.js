@@ -1,5 +1,6 @@
 // Pet Turtle: top-down, procedurally animated turtle you can call, feed, water, clean up after and play with.
 import * as snd from './sound.js';
+import * as cloud from './cloud.js';
 import { SEASONS, SEASONAL_ACCS, WEDDING_ACCS, activeSeasons, drawSeasonal } from './seasonal.js';
 // play a sound for something happening at world point p (skipped when it's off screen)
 // ?lab = turtle builder debug page (js/lab.js): the game never starts and never saves
@@ -255,7 +256,7 @@ function pickTint(others) { // best of a few random tints: the one least like th
 const VET_COST = 40;
 const SICK = 35; // health below this = sick
 let turtles = [], sel = null, picked = false; // sel = last turtle picked; picked = it's currently selected
-const isPicked = () => picked || turtles.length < 2; // a lone turtle always counts for the label, bars and tap-to-call; the toolbar goes by picked alone
+const isPicked = () => picked || turtles.length < 2; // a lone turtle always counts for the label, bars and tap-to-call; the turtle buttons go by picked alone
 let T = null, S = MIN_S, st = null;
 function use(t) { T = t; S = t.S; st = t.st; }
 // Personality: each trait is 0..1 (shown as 1-5 dots). Rolled once when a turtle is adopted.
@@ -3733,7 +3734,7 @@ function drawChunks(chunks, v, c) {
 
 // paint mode
 let painting = false, paintType = 'grass', brush = 2, paintSpent = 0, lastPaint = null, paintBroke = false;
-const paintbar = document.getElementById('paintbar');
+const paintbar = document.getElementById('paintbar'), paintBtn = document.getElementById('paint-btn');
 const BRUSHES = { 1: 'Small', 2: 'Medium', 3: 'Big' };
 const hasBrush = k => up.brushes.includes(k);
 function renderPaintbar() {
@@ -3751,16 +3752,16 @@ function startPaint() {
   painting = true; paintSpent = 0;
   toolsEl.style.display = 'none'; // the palette takes the toolbar's place, and the camera can scroll the yard above it
   paintbar.style.bottom = 'calc(env(safe-area-inset-bottom) + 10px)';
-  renderPaintbar(); paintbar.hidden = false;
+  renderPaintbar(); paintbar.hidden = false; paintBtn.classList.add('on'); paintBtn.setAttribute('aria-pressed', 'true');
   document.getElementById('toybar').hidden = true;
-  requestAnimationFrame(() => { measureBottom(); clampCam(); });
-  say('Pick a ground and drag one finger to paint · two fingers move the camera', 3500);
+  requestAnimationFrame(() => { measureBottom(); clampCam(); if (painting) hint.style.bottom = `${BOTTOM + 4}px`; }); // hints sit above the palette
+  say('Pick a ground, then drag to paint', 3500);
 }
 function endPaint() {
   if (!painting) return;
-  painting = false; paintbar.hidden = true; gest = null;
+  painting = false; paintbar.hidden = true; gest = null; hint.style.bottom = ''; paintBtn.classList.remove('on'); paintBtn.setAttribute('aria-pressed', 'false');
   toolsEl.style.display = '';
-  measureBottom(); clampCam();
+  measureBottom(); clampCam(); renderToybar();
   save();
 }
 function paintAt(p) {
@@ -3786,6 +3787,7 @@ function paintAt(p) {
 paintbar.querySelector('.sw').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; paintType = b.dataset.k; renderPaintbar(); snd.play('click'); });
 paintbar.querySelector('.brush').onclick = () => { brush = brush % 3 + 1; renderPaintbar(); snd.play('click'); };
 paintbar.querySelector('.done').onclick = () => endPaint();
+paintBtn.onclick = () => { snd.play('click'); if (painting) endPaint(); else startPaint(); };
 paintbar.querySelector('.unlock').onclick = () => {
   const g = GROUND[paintType];
   if (hasBrush(paintType)) return;
@@ -3946,11 +3948,13 @@ function describeSave({ d }) {
   const ys = d.yards || [d], n = ys.reduce((a, y) => a + (y?.turtles?.length || 0), 0), stars = d.shared?.stars ?? d.stars ?? 0;
   return `${ys.length} yard${ys.length > 1 ? 's' : ''} (${ys.map(y => y?.name || 'My Yard').join(', ')}), ${n} turtle${n === 1 ? '' : 's'} and ${stars} ⭐`;
 }
-function loadSave(parsed) {
-  askConfirm('Load this backup?', `It has ${describeSave(parsed)}. Everything currently on this device will be replaced.`, '⬆️ Load', () => {
+function loadSave(parsed, then, note = '') { // then = what to do once the player says yes
+  askConfirm('Load this backup?', `${note ? note + ' ' : ''}It has ${describeSave(parsed)}. Everything currently on this device will be replaced.`, '⬆️ Load', () => {
     loadingBackup = true;
     if (parsed.key === SAVE3) localStorage.setItem(SAVE3, JSON.stringify(parsed.d));
     else { localStorage.removeItem(SAVE3); localStorage.setItem(SAVE, JSON.stringify(parsed.d)); } // old format: upgraded on load
+    if (then) then();
+    else if (cloudState()) patchCloud(cloudState().code, { force: true, clash: false }); // the cloud keeps its current save as an older one
     say('Loading your backup… 🐢', 2000);
     setTimeout(() => location.reload(), 400);
   });
@@ -3958,7 +3962,7 @@ function loadSave(parsed) {
 async function openBackup() {
   backupEl.querySelector('.in').value = '';
   backupEl.querySelector('.out').value = 'Making your save code…';
-  backupEl.hidden = false;
+  backupEl.hidden = false; cloudOld = null; renderCloud();
   try { backupEl.querySelector('.out').value = await makeSaveCode(); }
   catch { backupEl.querySelector('.out').value = 'Sorry, this device could not make a save code.'; }
 }
@@ -3996,6 +4000,8 @@ backupEl.querySelector('.dl').onclick = async () => {
 };
 if (isNativeApp) backupEl.querySelector('.dl').textContent = '📤 Save or share file';
 backupEl.querySelector('.load').onclick = async () => {
+  const code = cloud.readCode(backupEl.querySelector('.in').value);
+  if (code) return cloudLoad(undefined, code);
   try { loadSave(await readSave(backupEl.querySelector('.in').value)); } catch (e) { say('⚠️ ' + e.message, 3500); }
 };
 backupEl.querySelector('.file').onclick = () => backupEl.querySelector('.pick').click();
@@ -4006,6 +4012,122 @@ backupEl.querySelector('.pick').onchange = async e => {
 };
 backupEl.querySelector('.close').onclick = () => { backupEl.hidden = true; };
 backupEl.addEventListener('click', e => { if (e.target === backupEl) backupEl.hidden = true; });
+
+// ---------- cloud save (optional): an encrypted copy of the save on our server, found with a code the player keeps ----------
+// cloudState: code; mine = names of the uploads this game made or loaded (so the server can tell when another device wrote a
+// newer one); ok = it has been stored at least once; at = when; clash = the cloud copy is newer than ours, so wait for the
+// player to pick; force = the next upload replaces the cloud copy (the server keeps that one as an older save).
+const CLOUD_KEY = 'turtle-cloud', CLOUD_EVERY = 5 * 60e3;
+const cloudUrl = () => RELAY_URL.replace(/^ws/, 'http') + '/save';
+const cloudEl = backupEl.querySelector('.cloud');
+let cloudBusy = false, cloudTried = 0, cloudNote = '', cloudOld = null, cloudAsked = false; // cloudAsked: asked about a newer cloud save once this session
+function cloudState() { try { const c = JSON.parse(localStorage.getItem(CLOUD_KEY)); return c && typeof c.code === 'string' ? c : null; } catch { return null; } }
+function setCloud(c) {
+  if (c) localStorage.setItem(CLOUD_KEY, JSON.stringify(c)); else localStorage.removeItem(CLOUD_KEY);
+  renderCloud();
+}
+function patchCloud(code, p) { const c = cloudState(); if (c && c.code === code) setCloud({ ...c, ...p }); } // ignored if it was turned off or changed meanwhile
+const cloudGone = code => { if (cloudState()?.code !== code) return; setCloud(null); say('☁️ Your cloud save was deleted, so cloud save is now off', 4000); };
+async function cloudUpload(force = false) { // returns true once it's stored
+  const c = cloudState();
+  if (!c || LAB || TRAILER || loadingBackup || cloudBusy || (c.clash && !force)) return false;
+  save();
+  const text = localStorage.getItem(SAVE3);
+  if (!text) return false;
+  cloudBusy = true; cloudTried = Date.now(); cloudNote = ''; renderCloud();
+  const nonce = cloud.newNonce();
+  try {
+    patchCloud(c.code, { mine: [...(c.mine || []), nonce].slice(-8) }); // first, in case it's stored but the reply is lost
+    const r = await cloud.put(cloudUrl(), c.code, text, { nonce, prev: c.mine || [], first: !c.ok, force: force || !!c.force });
+    if (r.status === 200) { patchCloud(c.code, { mine: [nonce], ok: true, at: r.at, clash: false, force: false }); return true; }
+    if (r.status === 409) patchCloud(c.code, { clash: true, clashAt: r.at });
+    else if (r.status === 410) cloudGone(c.code);
+    else cloudNote = r.status === 413 ? '⚠️ This game is too big for cloud save' : r.status === 0 ? "⚠️ Couldn't reach the cloud. It will try again" : '⚠️ The cloud is busy. It will try again';
+  } catch { cloudNote = '⚠️ This device could not make a cloud save'; }
+  finally { cloudBusy = false; renderCloud(); }
+  return false;
+}
+async function cloudCheck() { // has another device saved since we did?
+  const c = cloudState();
+  if (!c?.ok || c.force || cloudBusy || loadingBackup) return;
+  const r = await cloud.call(cloudUrl(), c.code, 'head').catch(() => ({ status: 0 }));
+  const now = cloudState();
+  if (now?.code !== c.code || cloudBusy || now.at !== c.at) return; // it changed while we asked
+  if (r.status === 404) return cloudGone(c.code);
+  if (r.status !== 200) return;
+  if (!(now.mine || []).includes(r.nonce)) patchCloud(c.code, { clash: true, clashAt: r.at });
+  if (cloudState()?.clash && namer.hidden && !visit && !cloudAsked) { cloudAsked = true; askConfirm('☁️ Load your cloud save?', 'Your cloud save is from another device, or this game is new here. Load it to carry on from there. To keep this game instead, tap Cancel and choose in 💾 Save & load.', '⬇️ See it', () => cloudLoad()); }
+}
+async function cloudLoad(at, code = cloudState()?.code) { // at = an older copy; code = one typed in on this device
+  if (!code) return;
+  say('☁️ Getting your cloud save…', 4000);
+  let r; try { r = await cloud.get(cloudUrl(), code, at); } catch { return say('⚠️ That cloud save could not be opened', 3500); }
+  if (r.status === 404) return say(at ? '⚠️ That older save is gone' : '⚠️ No cloud save has that code. Check it and try again', 4000);
+  if (r.status !== 200) return say("⚠️ Couldn't reach the cloud. Try again in a bit", 3500);
+  try {
+    loadSave(await readSave(r.text), () => setCloud({ code, mine: at ? [] : [r.nonce], ok: true, at: r.at, force: !!at }), `Saved ${new Date(r.at).toLocaleString()}.`);
+  } catch (e) { say('⚠️ ' + e.message, 3500); }
+}
+const cloudAgo = at => { const m = Math.round((Date.now() - at) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(at).toLocaleString(); };
+function renderCloud() {
+  if (backupEl.hidden) return;
+  const c = cloudState();
+  let h = '<b>☁️ Cloud save</b>';
+  if (!c) h += `<small>Keep a copy of your game online, saved by itself while you play. You get a secret code that brings your game back on any device. No account needed.</small>
+    <div class="row2"><button class="act go" data-c="on">☁️ Turn on</button></div>`;
+  else {
+    const st = c.clash ? '' : cloudBusy ? 'Saving…' : cloudNote || (c.ok && c.at ? `✅ Saved ${cloudAgo(c.at)}` : 'Not saved yet');
+    h += `<small>Your secret cloud code. <b class="warn">Write it down or send it to yourself.</b> Without it we can't get your game back, and anyone who has it can open or replace your save.</small>
+      <div class="code">${esc(c.code)}</div>${st ? `<small class="st">${esc(st)}</small>` : ''}`;
+    if (c.clash) h += `<small>⚠️ The cloud has a different save${c.clashAt ? ` from ${esc(cloudAgo(c.clashAt))}` : ''}. Which game do you want? Nothing is uploaded until you choose.</small>
+      <div class="row2"><button class="act go" data-c="load">⬇️ Cloud save</button><button class="act" data-c="keep">⬆️ This game</button></div>`;
+    h += `<div class="row2"><button class="act" data-c="copy">📋 Copy code</button>${c.clash ? '' : '<button class="act" data-c="now">☁️ Save now</button>'}
+      <button class="act" data-c="old">🕰️ Older saves</button><button class="act" data-c="off">Turn off</button>
+      <button class="act" data-c="del">🗑️ Delete cloud save</button></div>`;
+    if (cloudOld) h += cloudOld.length ? `<div class="row2">${cloudOld.map(at => `<button class="act" data-at="${+at}">${esc(new Date(at).toLocaleString())}</button>`).join('')}</div>` : '<small>No older saves yet. One is kept for each of the last few days you played.</small>';
+  }
+  cloudEl.innerHTML = h;
+}
+cloudEl.onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.at) return cloudLoad(+b.dataset.at);
+  const c = cloudState(), op = b.dataset.c;
+  if (op === 'on' && !c) {
+    setCloud({ code: cloud.newCode(), mine: [], ok: false });
+    if (await cloudUpload()) say('☁️ Cloud save is on! Keep your code somewhere safe', 4000);
+    return;
+  }
+  if (!c) return renderCloud();
+  if (op === 'copy') {
+    try { await navigator.clipboard.writeText(c.code); say('📋 Cloud code copied! Paste it somewhere safe', 3000); }
+    catch { getSelection().selectAllChildren(cloudEl.querySelector('.code')); document.execCommand?.('copy'); say('Cloud code selected: copy it somewhere safe', 3500); }
+    snd.play('job');
+  } else if (op === 'now') { if (await cloudUpload()) say('☁️ Saved to the cloud', 2500); }
+  else if (op === 'load') cloudLoad();
+  else if (op === 'keep') askConfirm('Keep this game?', 'This game replaces the cloud save. The cloud save it replaces is kept in Older saves.', '⬆️ Keep this game', async () => { if (await cloudUpload(true)) say('☁️ Saved to the cloud', 2500); });
+  else if (op === 'old') {
+    const r = await cloud.call(cloudUrl(), c.code, 'list').catch(() => ({ status: 0 }));
+    if (r.status === 200) { cloudOld = r.copies || []; renderCloud(); }
+    else say(r.status === 404 ? 'Nothing is saved in the cloud yet' : "⚠️ Couldn't reach the cloud. Try again in a bit", 3500);
+  } else if (op === 'off') askConfirm('Turn off cloud save?', `This game stops saving to the cloud. Copy your code first: ${c.code} still opens the copy that's there.`, 'Turn off', () => { cloudOld = null; setCloud(null); });
+  else if (op === 'del') askConfirm('Delete your cloud save?', 'The cloud copy and its older saves are deleted for good. The game on this device stays.', '🗑️ Delete', async () => {
+    const r = await cloud.call(cloudUrl(), c.code, 'delete').catch(() => ({ status: 0 }));
+    if (r.status !== 200) return say("⚠️ Couldn't reach the cloud, so nothing was deleted", 3500);
+    cloudOld = null; if (cloudState()?.code === c.code) setCloud(null);
+    say('🗑️ Cloud save deleted', 2500);
+  });
+};
+function cloudStart(fresh) {
+  try { navigator.storage?.persist?.().catch(() => { }); } catch { } // ask the browser not to clear the save when space runs low
+  if (fresh && cloudState()?.ok) patchCloud(cloudState().code, { clash: true }); // the save here was lost: don't let a new game replace the cloud one
+  cloudTried = Date.now();
+  setTimeout(cloudCheck, 2500);
+  setInterval(() => { if (!document.hidden && Date.now() - cloudTried > CLOUD_EVERY) cloudUpload(); }, 30e3);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) cloudCheck();
+    else if (Date.now() - cloudTried > 60e3) cloudUpload();
+  });
+}
 
 // ---------- book + jobs sheets ----------
 const bookEl = document.getElementById('book'), jobsEl = document.getElementById('jobs');
@@ -4701,20 +4823,21 @@ const hint = document.getElementById('hint');
 let hintT;
 function say(text, ms = 1800) { hint.textContent = text; hint.classList.add('show'); clearTimeout(hintT); hintT = setTimeout(() => hint.classList.remove('show'), ms); }
 
-const yardTools = document.querySelector('#tools .yard'), oneTools = document.querySelector('#tools .one'), vetBtn = oneTools.querySelector('[data-act=vet]'), dressBtn = oneTools.querySelector('[data-act=dress]');
+const yardTools = document.querySelector('#tools .yard'), oneTools = document.querySelector('#tools .one'), vetBtn = oneTools.querySelector('[data-act=vet]'), dressBtn = oneTools.querySelector('[data-act=dress]'), whoEl = oneTools.querySelector('.who');
 const setMode = m => { // walk = no tool in hand: taps on the ground call the picked turtle
   mode = m;
   yardTools.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.mode === m));
   renderToybar();
 };
 let toolsFor = false, vetLabel = '';
-function syncTools() { // every frame: the toolbar follows whether a turtle is picked
+function syncTools() { // every frame: the picked turtle's buttons sit above the yard's; the tool in hand stays
   if (toolsFor !== picked) {
     toolsFor = picked;
-    yardTools.hidden = picked; oneTools.hidden = !picked;
-    setMode('walk');
+    oneTools.hidden = !picked;
+    document.body.classList.toggle('turtle-picked', picked);
   }
   if (!picked) return;
+  setText(whoEl, sel.name);
   const mine = canDress(sel); // not a friend's visiting turtle
   if (dressBtn.hidden === mine) dressBtn.hidden = !mine;
   const sick = own(sel) && sel.st.health < SICK;
@@ -4742,8 +4865,6 @@ function dropFood(p) {
   buzz(8);
 }
 const turtleActs = {
-  pet: () => pet(sel),
-  bath: () => (needsWash(sel) ? wash(sel) : say(`${sel.name} is already clean ✨`)),
   stats: () => openStats(),
   dress: () => { dressPick = {}; openDress(sel); },
   vet: vetTap,
@@ -4765,29 +4886,34 @@ yardTools.querySelectorAll('button').forEach(b => b.addEventListener('click', ()
     say('Fresh water!');
     return;
   }
-  if (b.dataset.mode === 'food' && mode === 'food') { // tap Feed again: lettuce <-> berries
-    foodType = foodType === 'lettuce' ? 'berry' : 'lettuce';
-    b.innerHTML = foodType === 'berry' ? '🍓<span>Feed</span>' : '🥬<span>Feed</span>';
-    return say(foodType === 'berry' ? 'Berries 🍓 sweet treats, but too many make a chubby turtle' : 'Lettuce 🥬 healthy everyday food', 2600);
-  }
   endPaint();
-  const next = mode === b.dataset.mode ? 'walk' : b.dataset.mode; // tap Clean or Play again to put it away
+  const next = mode === b.dataset.mode ? 'walk' : b.dataset.mode; // tap the tool in hand again to put it away
   placing = null; endArrange();
   if (next === 'walk') return setMode(next);
-  say({ food: `Tap to drop ${foodType === 'berry' ? 'berries' : 'lettuce'} · tap Feed again to switch`, clean: 'Tap the messes to scoop them', play: 'Tap to toss the ball · flick it' }[next]);
+  say({ food: `Tap to drop ${foodType === 'berry' ? 'berries' : 'lettuce'} · tap Feed again to put it away`, clean: 'Tap messes to scoop · dirty turtles to bathe', play: 'Tap to toss the ball · flick it' }[next]);
   if (next === 'play' && !ball) ball = makeBall(cam.x, cam.y);
   setMode(next);
 }));
 
-// ---------- toy picker (Play mode) ----------
+// ---------- food picker (Feed mode) and toy picker (Play mode) ----------
+const FOOD_PICKS = { lettuce: { icon: '🥬', say: 'Lettuce 🥬 healthy everyday food' }, berry: { icon: '🍓', say: 'Berries 🍓 sweet treats, but too many make a chubby turtle' } };
 const toybar = document.getElementById('toybar');
 function renderToybar() {
-  toybar.hidden = mode !== 'play' || up.toys.length < 2;
+  toybar.hidden = !(mode === 'food' || mode === 'play' && up.toys.length > 1);
   if (toybar.hidden) return;
+  if (mode === 'food') {
+    toybar.innerHTML = Object.entries(FOOD_PICKS).map(([k, f]) => `<button data-food="${k}" aria-label="${k === 'berry' ? 'Berries' : 'Lettuce'}" class="${k === foodType ? 'on' : ''}">${f.icon}</button>`).join('');
+    return;
+  }
   toybar.innerHTML = up.toys.map(k => `<button data-toy="${k}" class="${k === up.toy ? 'on' : ''}">${TOYS[k].icon}</button>`).join('');
 }
 toybar.addEventListener('click', e => {
-  const k = e.target.closest('button')?.dataset.toy;
+  const b = e.target.closest('button'), food = b?.dataset.food, k = b?.dataset.toy;
+  if (food) {
+    foodType = food;
+    yardTools.querySelector('[data-mode=food]').innerHTML = `${FOOD_PICKS[food].icon}<span>Feed</span>`;
+    renderToybar(); return say(FOOD_PICKS[food].say, 2600);
+  }
   if (!k) return;
   up.toy = k;
   ball = balls.find(b => b.toy === k) || makeBall(cam.x + rand(-40, 40), cam.y + rand(-40, 40)); // tap a toy to add it; the others stay out
@@ -5023,14 +5149,14 @@ function tap(p) {
   if (pc) return openParcel(pc);
   if (p.x < 0 || p.y < 0 || p.x > YW || p.y > YH) { if (picked) deselect(); return; }
   const hitT = turtles.filter(t => t.releasing === undefined && dist(p, t) < t.S * 1.2 + 8 / cam.z).sort((a, b) => dist(p, a) - dist(p, b))[0];
-  if (hitT && mode === 'clean' && needsWash(hitT)) return wash(hitT);
-  if (hitT && mode !== 'clean' && hitT === sel && picked && turtles.length > 1) return deselect(); // tap the picked turtle again to let go
-  if (hitT && mode !== 'clean') return pet(hitT); // Clean never picks anyone: the tap goes to the mess under them
+  if (hitT && mode === 'clean' && needsWash(hitT)) { select(hitT); return wash(hitT); }
+  if (hitT && mode !== 'clean') return pet(hitT); // Clean bathes a dirty turtle, else scoops the mess under the tap, else just picks the turtle (below)
   if (mode === 'walk' && !isPicked()) say('Tap a turtle to pick it, then tap to call it');
   else if (mode === 'walk') callTo(p);
   else if (mode === 'food') dropFood(p);
   else if (mode === 'clean') {
     const hit = poops.filter(q => dist(q, p) < Math.max(26, 30 / cam.z));
+    if (!hit.length && hitT) select(hitT);
     if (!hit.length) return say(hitT ? `${hitT.name} is already clean ✨` : poops.length ? 'Tap right on a mess' : 'All clean! ✨');
     poops = poops.filter(q => !hit.includes(q));
     hit.forEach(q => emit(q.x, q.y, 'sparkle', 6));
@@ -5048,7 +5174,7 @@ function tap(p) {
 
 function select(t) {
   if (t === sel && picked) return;
-  sel = t; picked = true; say(`${t.name} picked 🐢 Tap ground to call`, 2200);
+  sel = t; picked = true; say(`${t.name} picked 🐢${mode === 'walk' ? ' Tap ground to call' : ''}`, 2200);
 }
 function deselect() {
   picked = false; sel.userTarget = null;
@@ -5057,7 +5183,7 @@ function deselect() {
 function pet(t) {
   select(t);
   if (wakeUp(t)) return;
-  if (t.petCool > 0) return;
+  if (t.petCool > 0) { if (t.traits.friendly >= 0.35) emit(t.x, t.y - t.S, 'heart'); return; } // quick taps: just a heart, rewards wait for the cooldown
   const f = t.traits.friendly;
   t.petT = lerp(1.9, 0.9, f); t.petCool = 1.2; t.v *= 0.2; // grumpy turtles hide in their shell longer
   job('pet', t.name);
@@ -5142,6 +5268,13 @@ document.getElementById('away-ok').onclick = () => { document.getElementById('aw
 
 // ---------- tap the name label: rename or release ----------
 const menu = document.getElementById('menu');
+const fitStage = new ResizeObserver(() => { // keep the name label between the stars and the top buttons
+  const root = document.documentElement.style;
+  root.setProperty('--stars-end', (starsEl.offsetLeft + starsEl.offsetWidth + 4) + 'px');
+  root.setProperty('--btns-start', (topBtns.offsetWidth + 14) + 'px');
+});
+const topBtns = document.getElementById('top-btns');
+fitStage.observe(starsEl); fitStage.observe(topBtns);
 stageEl.addEventListener('click', () => (isPicked() ? openStats() : openRoster()));
 function openStats() {
   menu.querySelector('.title').innerHTML = `${turtleThumb(sel, 56)}${esc(sel.name)}`;
@@ -5306,7 +5439,6 @@ function buildShop() {
     ? { icon: '🏡', name: `${yNext.name} yard`, desc: `More room to roam, and space for ${yNext.fits} turtles.`, cost: yNext.cost, buy: () => { up.yard++; applyYard(); say('Bigger yard! Drag to look around · pinch to zoom', 3500); } }
     : { icon: '🏡', name: `${YARDS[up.yard].name} yard`, desc: 'The biggest yard there is.', done: 'Maxed' });
   if (yards.length < MAX_YARDS) rows.push({ icon: '🏞️', name: 'Build another yard', desc: `A brand-new yard with its own upgrades, and a free hatchling to start it. You have ${yards.length}.`, cost: yardCost(), buy: buildYard });
-  rows.push({ icon: '🖌️', name: 'Paint the ground', desc: 'Grass, flowers, paths and water in any shape you like. A few ⭐ per tile.', action: startPaint, btn: 'Paint' });
   rows.push({ sec: '🤖 Care & automation' });
   rows.push(bNext
     ? { icon: bNext.refill ? '⛲' : '🥣', name: bNext.name, desc: bNext.refill > 1 ? 'Twice the water, refills twice as fast. Built for a crowd.' : bNext.refill ? 'Refills itself, even while you\'re away.' : 'Holds twice as much water.', cost: bNext.cost, buy: () => { up.bowl++; applyYard(); } }
@@ -6608,6 +6740,7 @@ else {
     throwToy: (k, x, y) => { const keep = up.toy; up.toy = k; const b = makeBall(x, y); up.toy = keep; return b; },
     addTurtle: t => { if (turtles.length >= MAX_TURTLES) return false; turtles.push(t); use(t); resetFeet(); use(sel); return true; },
   }));
+  if (!TRAILER) cloudStart(info.fresh);
   requestAnimationFrame(frame);
 }
 
