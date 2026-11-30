@@ -6,7 +6,9 @@ import { SEASONS, SEASONAL_ACCS, WEDDING_ACCS, activeSeasons, drawSeasonal } fro
 // ?lab = turtle builder debug page (js/lab.js): the game never starts and never saves
 const LAB = new URLSearchParams(location.search).has('lab');
 // ?trailer = sandbox for filming the trailer (js/trailer.js): starts empty, never saves, never goes online
-const TRAILER = !LAB && new URLSearchParams(location.search).has('trailer');
+// ?mischief = the same sandbox, playing each kind of mischief over and over (js/mischief-demo.js)
+const DEMO = !LAB && new URLSearchParams(location.search).has('mischief');
+const TRAILER = DEMO || (!LAB && new URLSearchParams(location.search).has('trailer'));
 let cleanView = false; // trailer: HUD and toolbar hidden, the yard fills the screen
 const sfx = (name, p) => { if (!p || inView(p, 80, viewRect())) snd.play(name); };
 const cv = document.getElementById('c');
@@ -1044,7 +1046,7 @@ function actStar(n = 1) {
   T.actCool = 2.2; earn(n, T.x, T.y - S * 2);
 }
 function think(dt) {
-  T.nudgeCool -= dt; T.petCool -= dt; T.starCool -= dt; T.playStarCool -= dt; T.actCool = (T.actCool || 0) - dt; T.oops = Math.max(0, (T.oops || 0) - dt);
+  T.nudgeCool -= dt; T.petCool -= dt; T.starCool -= dt; T.playStarCool -= dt; T.actCool = (T.actCool || 0) - dt; T.oops = Math.max(0, (T.oops || 0) - dt); T.cross = Math.max(0, (T.cross || 0) - dt);
   if (T.knock) knockStep(dt);
   if (T.sliding) { // whoosh down the slide
     const sl = T.sliding;
@@ -1081,7 +1083,7 @@ function think(dt) {
       T.gut.push(rand(15, 28)); job('eat'); save();
     }
   } else if (T.eat) {
-    T.eat.t += dt * (eyedUp(T.eat.f) ? 0.35 : 1); // a slow mouthful while a thief creeps up, so there's still something to steal
+    T.eat.t += dt * (eyedUp(T.eat.f) ? 0.2 : 1); // a slow mouthful while a thief creeps up, so there's still something to steal
     T.lookAt = T.eat.f;
     T.headExt = 0.9 + Math.sin(T.eat.t * 14) * 0.15;
     if (T.eat.t > lerp(1.5, 0.75, T.traits.appetite)) { // big appetites chomp faster
@@ -1165,6 +1167,7 @@ function think(dt) {
   const wasSwim = T.swim; T.swim = inPond(T);
   if (T.swim && !wasSwim && !T.off) sfx('splash', T);
   if (T.swim && T.mud > 0) { T.mud = 0; for (let i = 0; i < 8; i++) emit(T.x, T.y, 'drop'); } // a dip rinses the mud off
+  if (!T.swim && poops.some(q => q.puddle && dist(q, T) < puddleR(q) * 0.75)) { if (!(T.mud > 0.5)) emit(T.x, T.y, 'mud', 4); T.mud = Math.max(T.mud || 0, 0.9); }
   if (T.swim) { want *= 0.8; st.happy = clamp(st.happy + dt * (0.2 + T.traits.playful * 0.5), 0, 100); if (T.v > 5 && Math.random() < dt * 3) emit(toWorld(-0.9, 0).x, toWorld(-0.9, 0).y, 'ripple'); }
   if (st.health < SICK) want *= st.health < 8 ? 0.15 : 0.5;
   // steering
@@ -1315,21 +1318,32 @@ function onLookout(t) { // 0 = on the ground, 1 = up on the plateau
 
 // ---------- mischief: some turtles have a bad habit or two; catching them in the act (a tap) teaches the opposite ----------
 // It only ever happens on screen, one turtle at a time, and is mostly for show: a friend gets grumpy or some water is spilt.
-const REFORM_STARS = 30, SNEAK_MIN = 2.6, SNEAK_MAX = 14, SNEAK_RANGE = 320;
+const REFORM_STARS = 30, SNEAK_MIN = 2.6, SNEAK_MAX = 26, SNEAK_RANGE = 600;
+const TIP_SECS = 3.6, PUDDLE_R = 78, PUDDLE_DRY = 15 * 60; // a muddy puddle is a mess like any other (in poops, puddle = size 0-1), and dries up by itself in the end
+const puddleR = q => PUDDLE_R * Math.sqrt(clamp(+q.puddle || 0, 0, 1));
+const MIS_FIRST = [15, 25], MIS_EVERY = [45, 100], MIS_RETRY = 8, MIS_IDLE = 20 * 60e3; // seconds between mischief; none once nobody has touched the game for MIS_IDLE ms
+const tucked = t => t.rest && (t.rest.kind === 'sleep' || t.rest.kind === 'hide'); // asleep, or out of sight
 const okVictim = v => v !== T && own(v) && v.dying === undefined && !v.mis && !v.knock && !v.sliding && v.petT <= 0;
 const nearestTo = (list, t) => list.reduce((b, v) => (!b || dist(v, t) < dist(b, t) ? v : b), null);
 const VICES = { // liking: how much its personality leans that way; find: what it could do right now (null = nothing)
-  thief: { bad: '😈 Food thief', good: '🤝 Sharer', learned: 'shares food now', lesson: 'sharing', liking: tr => tr.appetite,
-    find: t => as(t, () => { const v = nearestTo(turtles.filter(v => okVictim(v) && v.eat && v.eat.f.slot === undefined && v.eat.f.bites > 1 && v.st.hunger >= 40 && dist(v, t) < SNEAK_RANGE), t); return v && { victim: v, food: v.eat.f }; }) },
-  bumper: { bad: '😈 Bumper', good: '💞 Gentle', learned: 'nuzzles friends now', lesson: 'being gentle', liking: tr => 0.65 * (1 - tr.friendly) + 0.35 * tr.speed,
-    find: t => as(t, () => { const v = nearestTo(turtles.filter(v => okVictim(v) && !v.rest && !v.eat && v.drinkT <= 0 && !v.cropEat && !v.userTarget && v.st.health >= SICK && dist(v, t) < SNEAK_RANGE), t); return v && { victim: v }; }) },
-  tipper: { bad: '😈 Bowl tipper', good: '🥣 Tidy drinker', learned: 'drinks without spilling now', lesson: 'being tidy', liking: tr => tr.playful,
-    find: t => (bowl.level > 0.4 && dist(bowl, t) < SNEAK_RANGE ? {} : null) },
+  thief: { bad: '😈 Food thief', good: '🤝 Sharer', learned: 'shares food now', lesson: 'sharing', about: 'Snatches food from friends who are eating',
+    doing: m => m.phase === 'sneak' ? `sneaking up on ${m.victim.name}'s food` : `running off with ${m.victim.name}'s food!`, liking: tr => tr.appetite,
+    find: t => t.st.hunger < 35 ? null : as(t, () => { // food a friend is eating, or left lying next to one
+      const mark = f => (f.eater?.eat?.f === f ? (okVictim(f.eater) ? f.eater : null) : nearestTo(turtles.filter(v => okVictim(v) && !tucked(v) && dist(v, f) < 220), f));
+      const f = nearestTo(foods.filter(f => f.slot === undefined && f.bites > 1 && dist(f, t) < SNEAK_RANGE && (f.eater !== t || t.eat?.f !== f) && mark(f)?.st.hunger >= 25), t);
+      return f && { victim: mark(f), food: f };
+    }) },
+  bumper: { bad: '😈 Bumper', good: '💞 Gentle', learned: 'nuzzles friends now', lesson: 'being gentle', about: 'Barges into friends and sends them spinning',
+    doing: m => m.phase === 'sneak' ? `about to bump ${m.victim.name}` : `bumped ${m.victim.name}!`, liking: tr => 0.65 * (1 - tr.friendly) + 0.35 * tr.speed,
+    find: t => as(t, () => { const v = nearestTo(turtles.filter(v => okVictim(v) && !tucked(v) && !v.eat && v.drinkT <= 0 && !v.cropEat && !v.userTarget && v.st.health >= SICK && dist(v, t) < SNEAK_RANGE), t); return v && { victim: v }; }) },
+  tipper: { bad: '😈 Bowl tipper', good: '🥣 Tidy drinker', learned: 'drinks without spilling now', lesson: 'being tidy', about: 'Tips out all the water and makes a muddy mess',
+    doing: m => m.phase === 'sneak' ? 'about to tip the water bowl' : m.phase === 'tip' ? 'pouring out all the water!' : 'emptied the water bowl!', liking: tr => tr.playful,
+    find: t => (bowl.level > 0.3 && dist(bowl, t) < SNEAK_RANGE && !isIdle() && !poops.some(q => q.puddle) && !turtles.some(o => o.st.thirst < 25) ? {} : null) }, // never when someone's thirsty, or nobody's there to refill it
 };
 function as(t, fn) { const s = T; use(t); const v = fn(); use(s); return v; } // run fn as turtle t
 const reformed = (t, k) => (t.vices?.[k] || 0) >= LESSONS;
 function vicesOf(t) { // at most two, from its personality (some turtles are angels), plus any it has already had lessons in
-  const born = VICE_KEYS.map(k => [VICES[k].liking(t.traits), k]).filter(x => x[0] > 0.6).sort((a, b) => b[0] - a[0]).slice(0, 2).map(x => x[1]);
+  const born = VICE_KEYS.map(k => [VICES[k].liking(t.traits), k]).sort((a, b) => b[0] - a[0]).filter((x, i) => x[0] > (i ? 0.55 : 0.4)).slice(0, 2).map(x => x[1]);
   return VICE_KEYS.filter(k => born.includes(k) || t.vices?.[k] > 0);
 }
 const carried = f => turtles.some(t => t.mis?.phase === 'dash' && t.mis.food === f);
@@ -1337,41 +1351,51 @@ const eyedUp = f => turtles.some(t => t.mis?.phase === 'sneak' && t.mis.food ===
 // a Sharer that isn't really hungry lets a hungrier friend nearby have the food
 const leftForFriend = f => reformed(T, 'thief') && st.hunger > 45 && turtles.some(o => o !== T && own(o) && !o.rest && o.st.hunger < Math.min(70, st.hunger) && dist(o, f) < 180);
 
-let misT = rand(40, 70), misPlan = null; // seconds until someone gets an idea; who and what, while they wait for a chance
+let misLast = '', misHold = 0, misT = rand(...MIS_FIRST); // seconds until someone gets an idea
+// Why t can't be naughty right now (null = it can). One in real trouble never is, and eating because you're hungry isn't stealing (see thief).
+function misBusy(t) {
+  return !own(t) || t.dying !== undefined ? 'not yours' : tucked(t) ? 'asleep or hiding' : t.eat || t.cropEat ? 'eating' : t.drinkT > 0 ? 'drinking' : t.userTarget ? 'coming when called'
+    : t.sliding || t.knock || t.petT > 0 ? 'busy' : !inView(t, -10, viewRect()) ? 'off screen' : t.st.health < SICK ? 'sick' : t.st.hunger < 8 ? 'starving' : t.st.thirst < 8 ? 'parched' : t.st.energy < 8 ? 'exhausted' : null;
+}
+function misChances() { // everything anyone could get up to this moment
+  const v = viewRect();
+  return turtles.filter(t => !misBusy(t)).flatMap(t => {
+    const kinds = turtles.length < 2 ? ['tipper'] : vicesOf(t); // alone, there's only the bowl to bother
+    return kinds.map(k => ({ t, k, x: VICES[k].find(t), w: reformed(t, k) ? 0.08 : (k === 'thief' ? 3 : 1) * (1 - 0.5 * (t.vices[k] || 0) / LESSONS) })) // food is only there for a moment, so thieves go first
+      .filter(o => o.x && inView(o.x.victim || bowl, 10, v));
+  });
+}
 function mischiefTick(dt) {
   if (TRAILER || turtles.some(t => t.mis) || (misT -= dt) > 0) return;
   misT = 0.5; // look for a chance twice a second
-  if (arranging || painting || placing || wild.open || isIdle() || [...document.querySelectorAll('.sheet, #menu, #roster, #shop')].some(el => !el.hidden)) return;
-  if (!misPlan || !turtles.includes(misPlan.t) || (misPlan.wait -= 0.5) <= 0) {
-    const opts = turtles.filter(own).flatMap(t => vicesOf(t).map(k => ({ t, k, w: reformed(t, k) ? 0.08 : 1 - 0.5 * (t.vices[k] || 0) / LESSONS })));
-    if (!opts.some(o => o.w > 0.08) && Math.random() > 0.1) { misT = rand(60, 120); return; } // well-behaved yard: a rare slip
-    if (!opts.length) return;
-    let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
-    misPlan = { ...(opts.find(o => (r -= o.w) <= 0) || opts[0]), wait: 45 };
-  }
-  const { t, k } = misPlan, v = viewRect(), seen = p => inView(p, -20, v);
-  if (!own(t) || t.dying !== undefined || t.eat || t.cropEat || t.rest || t.sliding || t.userTarget || t.knock || t.drinkT > 0 || t.petT > 0 || !seen(t)
-    || t.st.hunger < 50 || t.st.thirst < 40 || t.st.energy < 35 || t.st.health < 50) return; // a turtle with real needs is never naughty
-  const x = VICES[k].find(t);
-  if (x && seen(x.victim || bowl)) startMischief(t, k, x);
+  if (arranging || painting || placing || wild.open || performance.now() - lastTouch > MIS_IDLE || [...document.querySelectorAll('.sheet, #menu, #roster, #shop')].some(el => !el.hidden)) return;
+  let opts = misChances();
+  if (!opts.length) return;
+  const fresh = opts.filter(o => o.k !== misLast);
+  if (fresh.length) opts = fresh; else if ((misHold += 0.5) < 20) return; // the same thing again? wait a bit for a chance at something else
+  misHold = 0;
+  if (!opts.some(o => o.w > 0.08) && Math.random() > 0.15) { misT = rand(...MIS_EVERY); return; } // everyone who could has learned better: only a rare slip
+  let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
+  const o = opts.find(o => (r -= o.w) <= 0) || opts[0];
+  startMischief(o.t, o.k, o.x);
 }
 function startMischief(t, kind, x) {
   t.outing = null; t.rest = null; t.eat = null; t.drinkT = 0;
   t.mis = { kind, phase: 'sneak', t: 0, ...x };
-  misT = rand(120, 240); misPlan = null;
+  misLast = kind; misT = rand(...MIS_EVERY);
   sfx('giggle', t);
-  if ((loot.misSeen || 0) < 3) { loot.misSeen = (loot.misSeen || 0) + 1; say(`😈 ${t.name} is up to something… tap to catch them in the act!`, 4500); }
+  say(`😈 ${t.name} is ${VICES[kind].doing(t.mis)}! Tap ${t.name} to stop it`, 5000);
   return true;
 }
 // One frame of naughtiness for T. Returns where to steer, or nothing when it's over.
 function misStep(dt) {
   const m = T.mis, v = m.victim;
   m.t += dt;
-  const stop = () => { T.mis = null; T.idleT = rand(1, 3); };
+  const stop = () => { if (m.phase === 'sneak') misT = MIS_RETRY; T.mis = null; T.idleT = rand(1, 3); }; // nothing came of it: try again soon
   if (T.userTarget || wild.open || T.off || (v && (!turtles.includes(v) || !own(v) || v.dying !== undefined)) || (m.food && !foods.includes(m.food))) return stop(); // called away, or nobody can see it
   const pace = k => k * (0.55 + 0.45 * S / 34);
   if (m.phase === 'sneak') {
-    if (m.t > SNEAK_MAX || (m.food && v.eat?.f !== m.food) || (m.kind === 'bumper' && (v.rest || v.petT > 0 || v.sliding))) return stop();
+    if (m.t > SNEAK_MAX || (m.food && m.food.eater?.eat?.f === m.food && m.food.eater !== v) || (m.kind === 'bumper' && (tucked(v) || v.petT > 0 || v.sliding))) return stop();
     const p = m.food || v || bowl;
     let aim = p;
     if (m.food && dist(T, v) < dist(T, p)) { // it's behind its victim: creep round the side instead of through
@@ -1386,19 +1410,28 @@ function misStep(dt) {
       if (m.t > SNEAK_MIN) misStrike(m);
       return { want: 0, desiredA: Math.atan2(p.y - T.y, p.x - T.x) };
     }
-    return { want: Math.sin(m.t * 2.6) < -0.8 ? 0 : pace(d < close + 60 ? 26 : 46), desiredA: Math.atan2(aim.y - T.y, aim.x - T.x) }; // tiptoe, freeze, tiptoe
+    return { want: Math.sin(m.t * 2.6) < -0.8 ? 0 : pace(d < close + 60 ? 26 : d < 220 ? 46 : 64), desiredA: Math.atan2(aim.y - T.y, aim.x - T.x) }; // tiptoe, freeze, tiptoe
   }
   if (m.phase === 'dash') { // making off with the food
     const at = mouth(); m.food.x = at.x; m.food.y = at.y; keepInYard(m.food);
     T.headExt = 1;
-    if (m.t > 2.4 || dist(T, m.to) < S) { T.mis = null; T.eat = { f: m.food, t: 0 }; m.food.eater = T; return; }
+    if (m.t > 2.4 || dist(T, m.to) < S) { T.mis = null; T.eat = { f: m.food, t: 0 }; m.food.eater = T; say(`😈 ${T.name} got away with ${v.name}'s food`, 3000); return; }
     return { want: pace(78), desiredA: Math.atan2(m.to.y - T.y, m.to.x - T.x) };
   }
-  if (m.phase === 'tip') { // rocking the bowl
+  if (m.phase === 'tip') { // rocking the bowl until it's empty
     T.headExt = 1 + Math.sin(m.t * 12) * 0.15; T.lookAt = bowl;
-    bowl.level = Math.max(Math.min(bowl.level, 0.15), bowl.level - dt * 0.1); // about a quarter in all, and never the last of it
-    if (Math.random() < dt * 14) emit(bowl.x + rand(-bowl.r, bowl.r), bowl.y + rand(-bowl.r, bowl.r) * 0.6, 'drop', 2);
-    if (m.t > 2.4) { sfx('splash', bowl); emit(bowl.x, bowl.y, 'drop', 14); m.phase = 'smug'; m.t = 0; }
+    bowl.level = Math.max(0, bowl.level - m.full * dt / TIP_SECS); bowl.wobble = m.t;
+    m.puddle.puddle = Math.min(1, m.t / TIP_SECS);
+    if (Math.random() < dt * 22) emit(bowl.x + rand(-bowl.r, bowl.r), bowl.y + rand(-bowl.r, bowl.r) * 0.6, 'drop', 2);
+    if (Math.random() < dt * 10) emit(m.puddle.x, m.puddle.y, 'mud', 2);
+    if (Math.random() < dt * 2) sfx('splash', bowl);
+    if (m.t >= TIP_SECS) {
+      bowl.level = 0; bowl.wobble = 0; bowl.tipped = !BOWLS[up.bowl].refill; m.phase = 'smug'; m.t = 0;
+      sfx('splash', bowl); emit(bowl.x, bowl.y, 'drop', 20); emit(m.puddle.x, m.puddle.y, 'mud', 16); buzz([20, 40, 20]);
+      for (const o of turtles) if (o !== T && own(o) && !tucked(o) && dist(o, bowl) < 260) { o.cross = 3; o.st.happy = clamp(o.st.happy - 3, 0, 100); }
+      say(`💦 ${T.name} emptied the water bowl! Refill it 💧 and mop up the mud 🧹`, 4500);
+      save();
+    }
     return { want: 0, desiredA: T.a };
   }
   T.headExt = 1; // smug: admiring its work
@@ -1408,25 +1441,38 @@ function misStep(dt) {
 function misStrike(m) {
   const v = m.victim;
   m.t = 0;
-  if (m.kind === 'tipper') { m.phase = 'tip'; sfx('splash', bowl); return; }
+  if (m.kind === 'tipper') { // it pours out on the far side
+    const a = Math.atan2(bowl.y - T.y, bowl.x - T.x), q = { x: bowl.x + Math.cos(a) * bowl.r * 0.9, y: bowl.y + Math.sin(a) * bowl.r * 0.9, s: 1, born: 0, puddle: 0.01, seed: Math.random() };
+    q.x = clamp(q.x, 62, YW - 62); q.y = clamp(q.y, 56, YH - 56); poops.push(q); m.puddle = q; m.full = bowl.level; m.phase = 'tip'; sfx('splash', bowl); return;
+  }
+  v.cross = 3; // 😠
   v.st.happy = clamp(v.st.happy - 3, 0, 100);
   emit(v.x, v.y - v.S, 'grr', 2); sfx('hiss', v);
   if (m.kind === 'thief') {
-    v.eat = null; m.food.eater = T; m.phase = 'dash'; T.v = 60;
+    if (v.eat?.f === m.food) v.eat = null;
+    m.food.eater = T; m.phase = 'dash'; T.v = 60;
     const a = Math.atan2(T.y - v.y, T.x - v.x);
     m.to = [0, 0.7, -0.7, 1.3, -1.3].map(o => ({ x: clamp(T.x + Math.cos(a + o) * 200, 60, YW - 60), y: clamp(T.y + Math.sin(a + o) * 200, 60, YH - 60) }))
       .reduce((b, q) => (dist(q, T) > dist(b, T) + 20 ? q : b)); // away from its victim, or along the fence if that's closer
     return;
   }
   const a = Math.atan2(v.y - T.y, v.x - T.x); // bump!
-  T.v = 70; m.phase = 'smug'; v.outing = null;
+  T.v = 70; m.phase = 'smug'; v.outing = null; v.rest = null;
   v.knock = { t: 0.8, vx: Math.cos(a) * 190, vy: Math.sin(a) * 190, spin: (Math.random() < 0.5 ? -1 : 1) * 9 };
-  sfx('boing', v); buzz(15);
+  sfx('boing', v); buzz(15); say(`💥 ${T.name} bumped ${v.name}!`, 3000);
 }
 function knockStep(dt) { // T spins away from a bump
   const k = T.knock, f = clamp(k.t / 0.8, 0, 1);
   T.x = clamp(T.x + k.vx * f * dt, 35, YW - 35); T.y = clamp(T.y + k.vy * f * dt, 25, YH - 15); T.a += k.spin * f * dt; T.v = 0;
   if ((k.t -= dt) <= 0) T.knock = null;
+}
+function drawMisLabel() { // who's being naughty and how, drawn over everything else
+  const t = turtles.find(t => t.mis); if (!t || visit) return;
+  if (t.mis.phase === 'dash') drawFoodItem(t.mis.food); // the loot, held up where everyone can see it
+  const lab = textSprite(`${t.name}: ${VICES[t.mis.kind].doing(t.mis)}`, 'bold 12px system-ui', '#ffffff'), k = 1 / clamp(cam.z, 0.4, 1.4), w = (lab.w + 14) * k, h = 20 * k;
+  const v = viewRect(), x = clamp(t.x, v.x0 + w / 2 + 4, v.x1 - w / 2 - 4), y = t.y + t.S * 1.75 + h / 2;
+  ctx.fillStyle = '#c0392be6'; ctx.beginPath(); ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2); ctx.fill();
+  ctx.drawImage(lab.cv, x - lab.w * k / 2, y - lab.h * k / 2, lab.w * k, lab.h * k);
 }
 // the naughty turtle (or its bubble) under a tap, with room for small fingers
 const misAt = p => !visit && turtles.find(t => t.mis && (dist(p, t) < t.S * 1.5 + 14 / cam.z || dist(p, { x: t.x + t.S * 0.9 + 6, y: t.y - t.S * 1.5 - 8 }) < 20 + 8 / cam.z));
@@ -1434,6 +1480,7 @@ function caught(t) {
   const m = t.mis, k = m.kind, d = VICES[k], early = m.phase === 'sneak', from = m.victim || bowl;
   t.mis = null; t.oops = 2.6; t.petT = 1.6; t.petCool = 2; t.v *= 0.1;
   if (m.food?.eater === t) m.food.eater = null; // drops what it took
+  bowl.wobble = 0;
   const a = Math.atan2(t.y - from.y, t.x - from.x) + rand(-0.4, 0.4); // then shuffles off
   t.outing = { route: [{ x: clamp(t.x + Math.cos(a) * 140, 50, YW - 50), y: clamp(t.y + Math.sin(a) * 140, 50, YH - 50) }] };
   sel = t; picked = true;
@@ -2418,22 +2465,22 @@ function drawTurtle(time, c = ctx) {
 
   c.restore(); // shiver
   // name tag when there's more than one turtle
-  if (turtles.length > 1 && T === sel && picked) {
+  if (turtles.length > 1 && T === sel && picked && !T.mis) {
     const ty = T.y + S * 1.45 + 10, lab = textSprite(T.name, 'bold 12px system-ui', '#2c4020'), tw = lab.w + 12;
     c.fillStyle = '#fffe'; c.beginPath(); c.roundRect(T.x - tw / 2, ty - 9, tw, 18, 9); c.fill();
     drawText(c, lab, T.x, ty + 0.5);
   }
   // need bubble
   const crave = st.hunger < 85 && craving(T);
-  const antics = T.mis ? (T.mis.phase === 'smug' ? '😏' : '😈') : T.oops > 0 ? '😳' : null;
+  const antics = T.mis ? (T.mis.phase === 'smug' ? '😏' : '😈') : T.oops > 0 ? '😳' : T.cross > 0 ? '😠' : null;
   const need = antics ? antics : st.health < SICK ? '🤒' : st.hunger < 30 ? '🥬' : st.thirst < 30 ? '💧' : nearPoops(T) >= 3 ? '🧹' : st.warm < MOOD.cold ? '🥶' : st.energy < MOOD.tired ? '💤'
     : st.social < MOOD.lonely ? '🤗' : crave ? (crave === 'berry' ? '🍓' : '🥗') : st.happy < 25 ? '🎾' : T.mud > 0 && T.mud < 0.75 ? '🛁' : null;
   if (need && !T.wild && !T.eat && T.drinkT <= 0 && T.rest?.kind !== 'sleep') {
     const bx = T.x + S * 0.9 + 6, by = T.y - S * 1.5 - 8 + Math.sin(time * 3) * 3;
-    c.fillStyle = '#fffe'; c.beginPath(); c.arc(bx, by, 17, 0, 7); c.fill();
+    c.fillStyle = T.mis ? '#ffd9d2' : '#fffe'; c.beginPath(); c.arc(bx, by, antics ? 22 : 17, 0, 7); c.fill();
     c.beginPath(); c.arc(bx - 12, by + 16, 4, 0, 7); c.fill();
     c.beginPath(); c.arc(bx - 18, by + 23, 2.5, 0, 7); c.fill();
-    drawEmoji(c, need, bx, by + 1, 18);
+    drawEmoji(c, need, bx, by + 1, antics ? 28 : 18);
   }
 }
 function drawTurtlePreview(turtle, canvasOrCtx, opts = {}) {
@@ -2749,7 +2796,22 @@ function turtleThumb(t, px = 40) {
 }
 
 function drawBowl(time) {
+  if (bowl.wobble) { // being rocked
+    ctx.save(); ctx.translate(bowl.x, bowl.y); ctx.rotate(Math.sin(time * 14) * 0.08); ctx.translate(-bowl.x + Math.sin(time * 14) * 5, -bowl.y + Math.cos(time * 9) * 2);
+    drawBowlNow(time); ctx.restore();
+  } else drawBowlNow(time);
+}
+function drawBowlNow(time) {
   const c = ctx, { x, y, r } = bowl;
+  if (bowl.tipped && bowl.level <= 0.01 && bowl.fill <= 0) { // lying upside down
+    c.fillStyle = '#0003'; c.beginPath(); c.arc(x + 4, y + 6, r + 4, 0, 7); c.fill();
+    c.fillStyle = '#4c6879'; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    c.fillStyle = '#5f7f94'; c.beginPath(); c.arc(x - 1, y - 2, r - 5, 0, 7); c.fill();
+    c.fillStyle = '#7393a7'; c.beginPath(); c.arc(x - 3, y - 4, r * 0.55, 0, 7); c.fill();
+    c.strokeStyle = '#4c6879'; c.lineWidth = 3; c.beginPath(); c.arc(x - 3, y - 4, r * 0.4, 0, 7); c.stroke();
+    c.strokeStyle = '#ffffff55'; c.lineWidth = 3; c.beginPath(); c.arc(x - 2, y - 3, r * 0.74, -2.7, -1.5); c.stroke();
+    return;
+  }
   c.fillStyle = '#0003'; c.beginPath(); c.arc(x + 4, y + 6, r + 4, 0, 7); c.fill();
   c.fillStyle = '#5f7f94'; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
   c.fillStyle = '#86a6ba'; c.beginPath(); c.arc(x, y, r - 4, 0, 7); c.fill();
@@ -2822,6 +2884,19 @@ function drawFoodItem(f) {
   c.restore();
 }
 
+function drawPuddle(p) { // spilled water turned to mud, splattered around
+  const c = ctx, r = puddleR(p), rnd = seeded(p.seed || 0.5), blobs = [];
+  for (let i = 0; i < 9; i++) blobs.push([i / 9 * 6.28 + rnd() * 0.5, 0.5 + rnd() * 0.2, 0.36 + rnd() * 0.16]);
+  const specks = []; for (let i = 0; i < 12; i++) specks.push([rnd() * 6.28, 1 + rnd() * 0.35, 0.04 + rnd() * 0.07]);
+  const shape = k => { c.beginPath(); c.arc(0, 0, r * 0.62 * k, 0, 7); for (const [a, d, b] of blobs) { const x = Math.cos(a) * r * d * k, y = Math.sin(a) * r * d * k; c.moveTo(x + r * b * k, y); c.arc(x, y, r * b * k, 0, 7); } c.fill(); };
+  c.save(); c.beginPath(); c.rect(0, 0, YW, YH); c.clip(); c.translate(p.x, p.y); c.scale(1, 0.85);
+  c.globalAlpha = clamp((PUDDLE_DRY - p.born) / 60, 0, 1);
+  c.fillStyle = '#6e4f31'; shape(1);
+  c.beginPath(); for (const [a, d, b] of specks) { const x = Math.cos(a) * r * d, y = Math.sin(a) * r * d; c.moveTo(x + r * b, y); c.arc(x, y, r * b, 0, 7); } c.fill();
+  c.fillStyle = '#573b22'; shape(0.84);
+  c.fillStyle = '#7fa3b066'; c.beginPath(); c.ellipse(-r * 0.2, -r * 0.2, r * 0.38, r * 0.2, -0.4, 0, 7); c.ellipse(r * 0.32, r * 0.28, r * 0.2, r * 0.1, 0.3, 0, 7); c.fill(); // a wet shine
+  c.restore();
+}
 function drawPoop(p, time) {
   const c = ctx, s = p.s * Math.min(1, p.born * 4);
   c.save(); c.translate(p.x, p.y); c.scale(s, s);
@@ -3952,7 +4027,7 @@ function resetYardRuntime() { // things that only make sense in the yard you wer
   endPaint();
   ball = null; balls = []; crabs = []; bugs = []; frogs = []; birds = []; ladybugs = []; flies = []; parts = [];
   placing = null; marker = null; camFollow = null; feederT = 0;
-  misT = rand(40, 70); misPlan = null; for (const t of turtles) t.mis = t.knock = null;
+  misT = rand(...MIS_FIRST); for (const t of turtles) t.mis = t.knock = null;
 }
 function switchYard(j) {
   if (j === yardIdx || !yards[j]) return;
@@ -5308,7 +5383,7 @@ function tap(p) {
   else if (mode === 'walk') callTo(p);
   else if (mode === 'food') dropFood(p);
   else if (mode === 'clean') {
-    const hit = poops.filter(q => dist(q, p) < Math.max(26, 30 / cam.z));
+    const hit = poops.filter(q => dist(q, p) < Math.max(26, 30 / cam.z, q.puddle ? puddleR(q) : 0));
     if (!hit.length && hitT) select(hitT);
     if (!hit.length) return say(hitT ? `${hitT.name} is already clean ✨` : poops.length ? 'Tap right on a mess' : 'All clean! ✨');
     poops = poops.filter(q => !hit.includes(q));
@@ -5442,7 +5517,7 @@ function openStats() {
   }).join('') + vicesOf(sel).map(k => { // bad habits, and how far along it is in growing out of them
     const d = VICES[k], n = Math.floor((sel.vices[k] || 0) / LESSONS * 5);
     return reformed(sel, k) ? `<div>${d.good}</div><div class="dots">★★★★★</div>`
-      : `<div>${d.bad} → ${d.good}</div><div class="dots">${'●'.repeat(n)}<span>${'●'.repeat(5 - n)}</span></div>`;
+      : `<div>${d.bad} → ${d.good}</div><div class="dots">${'●'.repeat(n)}<span>${'●'.repeat(5 - n)}</span></div><small>${d.about}. Tap them in the act to teach ${d.lesson}.</small>`;
   }).join('');
   document.getElementById('m-release').disabled = turtles.length < 2;
   document.getElementById('m-move').hidden = yards.length < 2;
@@ -6741,6 +6816,9 @@ function frameBody(now) {
     }
   }
   poops.forEach(p => p.born += dt);
+  if (!visit && poops.some(p => p.puddle && p.born > PUDDLE_DRY)) poops = poops.filter(p => !(p.puddle && p.born > PUDDLE_DRY));
+  if (bowl.level > 0.01) bowl.tipped = false; // refilled: the right way up again
+  if (bowl.wobble && !turtles.some(t => t.mis?.phase === 'tip')) bowl.wobble = 0;
   marker = isPicked() ? sel.userTarget : null;
   const nowMs = Date.now(), dk = darkness();
   if (!visit) { gardenTick(nowMs); lootTick(nowMs); jobTick(dt); spoilFood(nowMs); updateCrabs(dt); }
@@ -6776,7 +6854,8 @@ function frameBody(now) {
     const d = o.kind === 'deco' && DECOS[o.type];
     if (d && !d.tall && !d.canopy && !!d.under === under && inView(o, Math.max(40, (d.hit || 0) + 20), v)) spun(o, () => drawDeco(o, time, dk));
   }
-  for (const p of poops) if (inView(p, 30, v)) drawPoop(p, time);
+  for (const p of poops) if (p.puddle && inView(p, PUDDLE_R * 1.4, v)) drawPuddle(p);
+  for (const p of poops) if (!p.puddle && inView(p, 30, v)) drawPoop(p, time);
   for (const f of foods) if (inView(f, 30, v)) drawFoodItem(f);
   if (!visit) drawLoot(time, v); // your finds aren't in your friend's yard
   if (inView(bowl, bowl.r + 10, v)) drawBowl(time); // low to the ground: turtles always walk over it
@@ -6832,6 +6911,7 @@ function frameBody(now) {
     }
   }
   ctx.setLineDash([]);
+  drawMisLabel();
   drawParts(dt);
   use(sel);
   drawHud();
@@ -6881,8 +6961,9 @@ else {
     if (away > 90) { graceT = GRACE_SECS; showAway(simulateAway(away)); dailyBonus(); save(); }
   });
   window.turtle = { get turtles() { return turtles; }, get sel() { return sel; }, get ball() { return ball; }, get foods() { return foods; }, get poops() { return poops; }, bowl, grow: a => { use(sel); grow(a); }, simulateAway: secs => showAway(simulateAway(secs)), endGrace: () => { graceT = 0; }, addStars: n => { stars += n; }, cam, get up() { return up; }, get objs() { return objs; }, get crabs() { return crabs; }, get plots() { return plots; }, setHour: h => { hourOverride = h; }, get yards() { return yards; }, get yardIdx() { return yardIdx; }, switchYard: i => switchYard(i), hatchOdds: () => hatchOdds(), rollMorph: () => rollMorph(),
-    mischief: (t, kind) => { const x = VICES[kind].find(t); return !!x && startMischief(t, kind, x); } }; // (for testing)
-  if (TRAILER) import('./trailer.js').then(m => m.start({
+    mischief: (t, kind) => { const x = VICES[kind].find(t); return !!x && startMischief(t, kind, x); },
+    misWhy: () => ({ nextTryIn: Math.round(misT), chances: misChances().map(o => `${o.t.name}: ${o.k}`), turtles: turtles.map(t => `${t.name}: ${t.mis ? 'up to no good' : misBusy(t) || 'ready'} (${vicesOf(t).join(', ') || 'no bad habits'})`) }) }; // (for testing)
+  if (TRAILER) import(DEMO ? './mischief-demo.js' : './trailer.js').then(m => m.start({
     makeTurtle, packTurtle, use, resetFeet, sizeFor, pickTint, randomName, announceMorph, emit, say, snd, clampCam, resize, renderPills,
     MORPHS, YARDS, CROPS, ROCKS, STRUCTS, DECOS, TOYS, TILE, MAX_TURTLES,
     get base() { return base; }, get YW() { return YW; }, get YH() { return YH; }, get turtles() { return turtles; }, get sel() { return sel; },

@@ -1191,6 +1191,11 @@
       text-align: right;
     }
 
+    #menu .traits small {
+      grid-column: 1 / -1;
+      color: #6b6a55;
+    }
+
     #menu .dots span {
       color: #d9d0b4;
     }
@@ -1609,7 +1614,9 @@
       padding: 6px 14px;
       border-radius: 14px;
       font-size: 14px;
-      white-space: nowrap;
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      text-align: center;
       opacity: 0;
       transition: opacity .3s;
       pointer-events: none;
