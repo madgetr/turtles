@@ -3939,8 +3939,8 @@ function drawLoot(time, v) {
 
 // ---------- powers: every set unlocks a one-tap ability for the whole yard ----------
 // Finishing a set earns its reward decoration; placing that decoration in a yard switches the power on there.
-// Powers recharge in 3 hours, or instantly by spending a spare duplicate find from that set.
-const POWER_RECHARGE = 3 * 3600e3;
+// Powers recharge in 3 hours; spending a spare duplicate find from that set takes 30 minutes off.
+const POWER_RECHARGE = 3 * 3600e3, SPARE_CUT = 30 * 60e3;
 const POWERS = {
   beach: { icon: '🧹', name: 'Tidy Tide', desc: 'Scoops every poop, washes muddy turtles and fills the water.', run() {
     const n = poops.length; poops.forEach(q => emit(q.x, q.y, 'sparkle', 4)); poops = [];
@@ -3981,12 +3981,13 @@ function usePower(k) {
   const P = POWERS[k];
   if (powerLeft(k) > 0) {
     const left = fmtTime(powerLeft(k) / 1000), sp = spares(k);
-    if (!sp) return say(`${P.icon} ${P.name} recharges in ${left}. Spare duplicate finds can recharge it instantly`, 3500);
-    return askConfirm(`${P.icon} Recharge ${P.name}?`, `It's ready in ${left}. Use one of your ${sp} spare duplicate find${sp > 1 ? 's' : ''} to recharge it now?`, '✨ Recharge', () => {
+    if (!sp) return say(`${P.icon} ${P.name} recharges in ${left}. Each spare duplicate find takes ${SPARE_CUT / 60e3} min off`, 3500);
+    return askConfirm(`${P.icon} Speed up ${P.name}?`, `It's ready in ${left}. Use one of your ${sp} spare duplicate find${sp > 1 ? 's' : ''} to take ${SPARE_CUT / 60e3} min off?`, '✨ Speed up', () => {
       const set = SETS.find(s => s.k === k), id = set.items.map(([i]) => i).filter(i => (loot.found[i] || 0) > 1).sort((a, b) => ITEMS[a].rar - ITEMS[b].rar)[0]; // spend the commonest spare
-      if (!id) return;
-      loot.found[id]--; loot.powers[k] = 0; save(); renderPowers(); renderPills();
-      say(`✨ ${P.name} is ready! (used a spare ${ITEMS[id].icon} ${ITEMS[id].name})`, 3000); snd.play('job');
+      if (!id || !powerLeft(k)) return; // it may have finished while the question was open
+      loot.found[id]--; loot.powers[k] -= SPARE_CUT; save(); renderPowers(); renderPills();
+      const now = powerLeft(k);
+      say(`✨ ${P.name} ${now ? `is ready in ${fmtTime(now / 1000)}` : 'is ready'}! (used a spare ${ITEMS[id].icon} ${ITEMS[id].name})`, 3000); snd.play('job');
     });
   }
   loot.powers[k] = Date.now();
