@@ -5834,11 +5834,13 @@ function openDress(t, slot = dressSlot) {
     }).map(k => [k, ACCS[k], inCloset(k), wornCount(k)])
       .filter(([, a, spare, out]) => forSale(a) || spare || out).sort(([, a], [, b]) => inSeason(b) - inSeason(a)).map(([k, a, spare, out]) => {
         const on = worn === k;
-        const status = on ? `Wearing${spare ? ` · ${spare} spare` : ''}` : spare ? `Put on · ${spare} spare` : out ? `${out} worn, 0 spare` : 'None yet';
+        const status = on ? `Wearing${spare ? ` · ${spare} spare` : ''}` : spare ? `${spare} spare` : out ? `${out} worn, 0 spare` : 'None yet';
         return `<div class="item ${on ? 'on' : ''} ${on || spare ? '' : 'locked'}" ${a.season && !on ? `style="background:${SEASONS[a.season].tint}"` : ''}>`
           + `<button class="wear" data-k="${k}" ${on || spare ? '' : 'disabled'}><span class="ic">${turtleThumb({ ...t, acc: { ...t.acc, [slot]: k } }, 48)}</span><b>${a.name}</b><small>${status}</small></button>`
           + swatches(k)
-          + (forSale(a) ? `<button class="buy" data-k="${k}" aria-label="Buy ${a.name}" ${stars < a.cost ? 'disabled' : ''}>Buy ⭐ ${a.cost.toLocaleString()}</button>` : '') + '</div>';
+          // one button, so nobody buys a second one while trying to put on the one they have
+          + (on || spare ? `<button class="put" data-k="${k}" aria-label="${on ? 'Take off' : 'Put on'} ${a.name}">${on ? 'Take off' : 'Put on'}</button>`
+            : forSale(a) ? `<button class="buy" data-k="${k}" aria-label="Buy ${a.name}" ${stars < a.cost ? 'disabled' : ''}>Buy ⭐ ${a.cost.toLocaleString()}</button>` : '') + '</div>';
       }).join('');
   dressEl.hidden = false;
 }
@@ -5849,12 +5851,10 @@ dressEl.querySelector('.list').addEventListener('click', e => {
   if (!canDress(t)) { dressEl.hidden = true; return; }
   const k = b.dataset.k, a = ACCS[k];
   if (b.parentElement.classList.contains('sw')) { dressPick[accStyle(k)] = k; return openDress(t); } // just looking
-  if (b.classList.contains('buy')) { // into the closet, to put on whoever you like
-    if (forSale(a) && stars >= a.cost) { // (the season may have ended while this was open)
-      stars -= a.cost; toCloset(k); snd.play('buy'); buzz([20, 40, 20]); renderPills();
-      say(`${a.icon} ${a.name} added to the closet`, 1800);
-    }
-  } else if (!a || accOn(t, dressSlot) === k) takeOff(t, dressSlot);
+  const buying = b.classList.contains('buy') && !inCloset(k);
+  if (buying && (!forSale(a) || stars < a.cost)) return openDress(t); // (the season may have ended while this was open)
+  if (buying) { stars -= a.cost; toCloset(k); snd.play('buy'); buzz([20, 40, 20]); renderPills(); } // and straight on, below
+  if (!a || accOn(t, dressSlot) === k) takeOff(t, dressSlot);
   else if (inCloset(k)) {
     takeOff(t, dressSlot); fromCloset(k); t.acc[dressSlot] = k;
     emit(t.x, t.y - t.S, 'sparkle', 10); t.petT = 0.45; say(`${a.icon} ${t.name} looks great in the ${a.name.toLowerCase()}!`, 2200);
