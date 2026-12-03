@@ -663,10 +663,10 @@ const AWAY = { // tuned for a ~7-8 h school day (fine, just hungry/thirsty), whi
 // Random illness: rare (~every few days, 36-72 h cooldown), lasts ~1.5-3 h. Cured by a vet kit;
 // great care (fed, watered, happy, clean, warm) halves the time and stops the extra health drain.
 const illCare = s => s.hunger > 70 && s.thirst > 70 && s.happy > 55 && (s.clean ?? 100) > 50 && !(s.warm < MOOD.cold);
-function illTick(t, dt, now) {
+function illTick(t, dt, now, canCatch = true) {
   const s = t.st;
   if (!s.illNext) s.illNext = now + rand(18, 36) * 3600e3; // existing/new turtles get a grace period first
-  if (!s.ill && now > s.illNext && Math.random() < dt / (30 * 3600) * (nearPoops(t) >= 3 || s.happy < 30 ? 2 : 1)) {
+  if (!s.ill && canCatch && now > s.illNext &&Math.random() < dt / (30 * 3600) * (nearPoops(t) >= 3 || s.happy < 30 ? 2 : 1)) {
     s.ill = now + rand(1.5, 3) * 3600e3; s.illNext = s.ill + rand(36, 72) * 3600e3; t.illNew = true;
   }
   if (!s.ill) return false;
@@ -674,8 +674,8 @@ function illTick(t, dt, now) {
   if (now >= s.ill) { s.ill = 0; t.illOver = true; return false; }
   return true;
 }
-function healthStep(t, dt, r, now = Date.now()) {
-  const s = t.st, ill = illTick(t, dt, now);
+function healthStep(t, dt, r, now = Date.now(), canCatch = true) {
+  const s = t.st, ill = illTick(t, dt, now, canCatch);
   let d = 0;
   if (s.hunger <= 0) d -= r.hurt;
   if (s.thirst <= 0) d -= r.hurt;
@@ -705,11 +705,30 @@ function tendAt(p) {
   return true;
 }
 
+// Only a turtle or two feel your absence: the rest get by on their own (bugs, dew, each other).
+// Grumpy, hungry-natured or already-glum turtles are likelier to be the needy ones.
+const NEEDY_FLOOR = { happy: 40, hunger: 35, thirst: 35, health: SICK + 10 };
+function pickNeedy(secs) {
+  const live = turtles.filter(t => !t.guest);
+  const n = Math.min(live.length, secs > 30 * 3600 ? 2 : 1); // a long absence: two
+  const w = live.map(t => ({ t, w: 0.5 + (1 - t.traits.friendly) + t.traits.appetite * 0.6 + (100 - t.st.happy) / 60 + (t.st.health < SICK ? 2 : 0) }));
+  const out = new Set();
+  while (out.size < n) {
+    let x = Math.random() * w.reduce((a, o) => a + o.w, 0);
+    const i = w.findIndex(o => (x -= o.w) <= 0);
+    out.add(w.splice(i < 0 ? w.length - 1 : i, 1)[0].t);
+  }
+  return out;
+}
+
 function simulateAway(secs) {
   const n = Math.ceil(secs / 60), dt = secs / n; // one-minute steps
+  const needy = pickNeedy(secs);
   const rep = turtles.map(t => ({
     t, ate: 0, drank: 0, pooped: 0, stage0: stageOf(t.growth),
-    starved: false, parched: false, lowHealth: 100
+    starved: false, parched: false, lowHealth: 100, needy: needy.has(t),
+    // the easygoing ones never end up worse than this (or than they already were)
+    floor: Object.fromEntries(Object.entries(NEEDY_FLOOR).map(([k, v]) => [k, Math.min(t.st[k] ?? 100, v)])),
   }));
   let dryAt = null, fed = 0, feedAcc = 0;
   const pond = objOf('pond'), feeder = up.feeder && objOf('feeder');
@@ -814,9 +833,10 @@ function simulateAway(secs) {
       t.chub = clamp(t.chub - dt * 0.000018, 0, 1);
 
       if (r.ill0 === undefined) r.ill0 = !!s.ill;
-      healthStep(t, dt, AWAY, simNow);
+      if (!r.needy) for (const k of ['happy', 'hunger', 'thirst']) s[k] = Math.max(s[k], r.floor[k]);
+      healthStep(t, dt, AWAY, simNow, r.needy); // only the needy ones can catch a bug while you're out
       if (s.ill) r.gotIll = true;
-      s.health = Math.max(s.health, AWAY_FLOOR);
+      s.health = Math.max(s.health, r.needy || s.ill ? AWAY_FLOOR : r.floor.health); // a bug caught before you left still runs its course
 
       if (s.health > 65 && s.hunger > 50 && s.thirst > 50) {
         t.growth = clamp(t.growth + dt * GROW_PER_SEC * GROW_RATE * 0.55 * (lamp ? 1.08 : 1), 0, 1);

@@ -1,7 +1,7 @@
 {
   "name": "pet-turtle",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "scripts": {
     "build": "node tools/build.mjs",
     "dev": "python tools/serve.py 5200"
